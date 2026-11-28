@@ -256,7 +256,7 @@ function Invoke-SgJudge {
     param([string]$Judge, [string[]]$Paths, [string]$Nothing, [string]$Root, [bool]$AllowOld)
     $r = Invoke-SgNative -File $Judge -Arguments (@('paths', '--check') + $Paths) -Env @{}
     if ($r.ExitCode -eq 2 -and $r.Err -match "unexpected argument '--check'") {
-        if (-not $AllowOld) { throw "$Judge cannot check the files sync_gate runs and reads (it predates 0.1.5); $Nothing" }
+        if (-not $AllowOld) { throw "$Judge cannot check the files sync_gate runs and reads (it predates 0.2.0); $Nothing" }
         Write-SgLine "note: $Judge is older and cannot check these files; they were not checked"
         return $false
     }
@@ -274,7 +274,7 @@ function Assert-SgPrivateFiles {
     # judged by the rule sync_gate uses for its own data (`sync_gate paths --check`): folders only you can change,
     # files nobody else can change, and for an absent one the folder it would be created in. $Root comes from
     # Get-SgInstallRoot: nothing under it is read before this passes (Get-SyncGateLayout reads the state). $Judge is
-    # the downloaded, checksum-verified binary when there is one. -AllowOld: a $Judge before 0.1.5 (no --check) is
+    # the downloaded, checksum-verified binary when there is one. -AllowOld: a $Judge before 0.2.0 (no --check) is
     # let through with a note; only where no newer one can exist (uninstalling it, installing an older version).
     # Point in time: the installer then reads these files by path (SECURITY.md, Declared limits).
     param([Parameter(Mandatory)][string]$Root, [Parameter(Mandatory)][string]$Judge, [Parameter(Mandatory)][string]$Nothing, [switch]$AllowOld)
@@ -1194,8 +1194,8 @@ function Invoke-SyncGateInstall {
         $assets = Get-SyncGateAssets -Version $Version -Dest $tmp
         $staged = Join-Path $assets.Dir 'sync_gate.exe'
         # Before anything reads or acts on what is there (the state, a rollback to resume).
-        # Only a version pinned below 0.1.5 (a documented downgrade) may ship a judge without --check.
-        $old = [bool]$Version -and ([version]$Version -lt [version]'0.1.5')
+        # Only a version pinned below 0.2.0 (a documented downgrade) may ship a judge without --check.
+        $old = [bool]$Version -and ([version]$Version -lt [version]'0.2.0')
         Assert-SgPrivateFiles -Root (Get-SgInstallRoot) -Judge $staged -Nothing 'nothing was changed' -AllowOld:$old
         $L = Get-SyncGateLayout -ClearOverrides:$ClearOverrides
         if (Test-Path -LiteralPath (Join-Path $L.Rollback 'in-progress')) {

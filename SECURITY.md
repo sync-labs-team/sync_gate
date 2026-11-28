@@ -5,7 +5,8 @@
 
 | Version | Supported |
 |---|---|
-| 0.1.x | yes |
+| 0.2.x | yes |
+| 0.1.x | no |
 
 ## Report a vulnerability
 
@@ -93,7 +94,7 @@ and what happened.
   the uninstall reads neither the state nor the rollback copies. If either is there, it stops:
   reinstall (which checks them and finishes an interrupted run), then uninstall. If neither is,
   it says there is nothing to do. An install or update checks with the
-  downloaded binary, verified against `SHA256SUMS`. A version before 0.1.5 cannot check: the
+  downloaded binary, verified against `SHA256SUMS`. A version before 0.2.0 cannot check: the
   installer says so and goes on only when you uninstall it or pin it with `-Version`.
 - **A shims folder already on your `PATH`.** The session hook never adds a refused shims folder,
   but it cannot remove one you (or `sync_gate shims install`'s suggestion) put on your user

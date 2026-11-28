@@ -1366,7 +1366,7 @@ Invoke-Scenario '3.30' {
         Assert-SgRefused (Invoke-Inst -From $FromNew) $before 'nothing was changed'
     } finally { [void](& icacls.exe $locked /reset 2>&1) }
 }
-# C-05: a judge before 0.1.5 (no `paths --check`) passes, with a note, only where no newer one can exist: uninstalling
+# C-05: a judge before 0.2.0 (no `paths --check`) passes, with a note, only where no newer one can exist: uninstalling
 # that version. A release that claims this version but ships such a binary is refused. Needs a 0.1.4 sync_gate.exe:
 # SYNC_GATE_TEST_OLD_EXE, else the one installed for this user, if it is 0.1.4.
 $script:Old014 = $env:SYNC_GATE_TEST_OLD_EXE
@@ -1379,7 +1379,7 @@ Invoke-Scenario '3.31' {
     [void](Install-Ok $FromNew)
     $before = Get-InstallView $B.SYNC_GATE_INSTALL_DIR
     $r = Invoke-Inst -From $fromOld
-    Assert-That ($r.Code -ne 0 -and $r.Text.Contains('predates 0.1.5') -and $r.Text.Contains('nothing was changed')) "an old judge in a new release: exit $($r.Code): $($r.Text)"
+    Assert-That ($r.Code -ne 0 -and $r.Text.Contains('predates 0.2.0') -and $r.Text.Contains('nothing was changed')) "an old judge in a new release: exit $($r.Code): $($r.Text)"
     Assert-That ((Get-InstallView $B.SYNC_GATE_INSTALL_DIR) -ceq $before) 'the install folder changed'
     Copy-Item -LiteralPath $script:Old014 -Destination (Join-Path (Get-TestLayout).Bin 'sync_gate.exe') -Force
     $u = Invoke-Inst -Uninstall
