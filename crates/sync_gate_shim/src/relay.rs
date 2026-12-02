@@ -801,6 +801,11 @@ impl Session<'_> {
                     }
                     if piece.first {
                         self.output_id = response_id(&piece.bytes);
+                        if piece.end
+                            && let Some(gone) = cancelled_id(&piece.bytes)
+                        {
+                            self.flight.remove(&gone);
+                        }
                     }
                     if piece.end
                         && let Some(id) = self.output_id.take()
@@ -862,6 +867,11 @@ impl Session<'_> {
             self.line_source = self.source;
             let id = request_id(&piece.bytes);
             self.unknown_large = piece.streamed && id.is_none();
+            if piece.end
+                && let Some(gone) = cancelled_id(&piece.bytes)
+            {
+                self.flight.remove(&gone);
+            }
             if self.source == Source::Hub {
                 if let Some(id) = id {
                     self.flight.insert(id);
@@ -960,6 +970,20 @@ fn response_id(bytes: &[u8]) -> Option<String> {
         }
         _ => None,
     }
+}
+/// The tracked key of the request a whole `notifications/cancelled` line gives up on, from
+/// either side: no reply follows a cancel (basic/patterns/cancellation), so its id must not
+/// wait in `flight` for one.
+fn cancelled_id(bytes: &[u8]) -> Option<String> {
+    // Cheap prefix check first: only a cancel is parsed a second time.
+    if prefix_value(bytes, "method")? != "notifications/cancelled" {
+        return None;
+    }
+    let v = serde_json::from_slice::<Value>(bytes).ok()?;
+    if !matches!(classify(&v), Kind::Notification { .. }) {
+        return None;
+    }
+    v.pointer("/params/requestId").map(Value::to_string)
 }
 /// Why the whole reply to a silent replay is not a success for `key`; `None` when it is.
 fn not_accepted(reply: &[u8], key: &str) -> Option<&'static str> {

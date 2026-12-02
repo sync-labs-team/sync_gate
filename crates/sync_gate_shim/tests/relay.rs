@@ -513,6 +513,89 @@ fn hub_lost_mid_session_replays_initialize_and_fails_in_flight() {
     hub.shutdown();
 }
 
+fn cancel(id: i64) -> Value {
+    json!({"jsonrpc":"2.0","method":"notifications/cancelled","params":{"requestId":id}})
+}
+
+#[test]
+fn a_request_the_client_cancelled_gets_no_lost_hub_error() {
+    let (name, file) = (tmp_name("cancel-c"), methods_file("cancel-c"));
+    let (hub, _) = test_hub_dropping_on(&name, HubReply::Ok, Some(6));
+    let mut s = Session::start(config(McpMode::Shared, 0, &file), &name, "docs");
+    s.send(request(0, "initialize"));
+    s.out.reply(0);
+    s.send(request(5, "tools/call"));
+    s.send(cancel(5));
+    s.send(request(6, "tools/call"));
+    // A request that was not cancelled still fails when the hub is lost.
+    assert_eq!(s.out.reply(6)["error"]["code"], -32000);
+    s.send(request(7, "tools/list"));
+    s.out.reply(7);
+    assert_eq!(s.finish(), 0);
+    let to_5: Vec<_> = s.out.json().into_iter().filter(|v| v["id"] == 5).collect();
+    assert!(to_5.is_empty(), "cancelled id 5 was answered: {to_5:?}");
+    hub.shutdown();
+}
+
+#[test]
+fn a_request_the_hub_cancelled_gets_no_lost_hub_error() {
+    let name = tmp_name("cancel-h");
+    let hub = sync_gated::ipc::serve_stream(&name, move |r, mut w, close| {
+        let mut r = BufReader::new(r);
+        let mut line = String::new();
+        r.read_line(&mut line).unwrap();
+        w.write_all(b"\"Ok\"\n").unwrap();
+        line.clear();
+        while r.read_line(&mut line).unwrap_or(0) > 0 {
+            let v: Value = serde_json::from_str(&line).unwrap();
+            line.clear();
+            match v["id"].as_i64() {
+                Some(0) => writeln!(w, "{}", json!({"jsonrpc":"2.0","id":0,"result":{}})).unwrap(),
+                // The server ends request 7 without a reply, as it ends a stream.
+                Some(7) => writeln!(w, "{}", cancel(7)).unwrap(),
+                Some(8) => {
+                    close();
+                    return;
+                }
+                _ => {}
+            }
+        }
+    })
+    .unwrap();
+    let file = methods_file("cancel-h");
+    let mut s = Session::start(config(McpMode::Shared, 0, &file), &name, "docs");
+    s.send(request(0, "initialize"));
+    s.out.reply(0);
+    s.send(request(7, "subscriptions/listen"));
+    wait_for("the hub's cancel never arrived", || {
+        s.out.json().iter().any(|v| v["params"]["requestId"] == 7)
+    });
+    s.send(request(8, "tools/call"));
+    assert_eq!(s.out.reply(8)["error"]["code"], -32000);
+    s.send(request(9, "tools/list"));
+    s.out.reply(9);
+    assert_eq!(s.finish(), 0);
+    let to_7: Vec<_> = s.out.json().into_iter().filter(|v| v["id"] == 7).collect();
+    assert!(to_7.is_empty(), "cancelled id 7 was answered: {to_7:?}");
+    hub.shutdown();
+}
+
+#[test]
+fn cancelled_requests_do_not_fill_the_tracked_ids() {
+    let (name, file) = (tmp_name("cancel-n"), methods_file("cancel-n"));
+    // Ids 5.. stay unanswered; id 2 is answered.
+    let (hub, _) = test_hub_dropping_on(&name, HubReply::Ok, Some(i64::MAX));
+    let mut s = Session::start(config(McpMode::Shared, 0, &file), &name, "docs");
+    for id in 5..5 + 4097 {
+        s.send(request(id, "tools/call"));
+        s.send(cancel(id));
+    }
+    s.send(request(2, "tools/list"));
+    assert_eq!(s.out.reply(2)["result"], json!({"hub":"tools/list"}));
+    assert_eq!(s.finish(), 0);
+    hub.shutdown();
+}
+
 #[test]
 fn unknown_server_exits_2() {
     let file = methods_file("m6");
