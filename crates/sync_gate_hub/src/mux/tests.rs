@@ -412,7 +412,7 @@ fn queue_is_capped_per_client() {
     let out = req(&mut m, 1, json!(999), "tools/list", now);
     let e = &to_client(&out, 1)[0];
     assert_eq!(e["id"], 999);
-    assert_eq!(e["error"]["code"], -32000);
+    assert_eq!(e["error"]["code"], -31000);
     assert_eq!(e["error"]["message"], "mcp server not ready");
     assert!(req(&mut m, 2, json!(1), "tools/list", now).is_empty());
 }
@@ -447,7 +447,7 @@ fn child_exit_fails_in_flight_and_restarts_cleanly() {
     for (c, id) in [(1, 4), (2, 5)] {
         let e = &to_client(&out, c)[0];
         assert_eq!(e["id"], id);
-        assert_eq!(e["error"]["code"], -32000);
+        assert_eq!(e["error"]["code"], -31000);
         assert_eq!(e["error"]["message"], "mcp server restarted");
     }
     assert_eq!(m.in_flight(), 0);
@@ -486,7 +486,7 @@ fn request_timeout_replies_error_and_cancels() {
     let out = m.tick(now + T + Duration::from_secs(1));
     let e = &to_client(&out, 1)[0];
     assert_eq!(e["id"], 4);
-    assert_eq!(e["error"]["code"], -32001);
+    assert_eq!(e["error"]["code"], -31001);
     assert_eq!(e["error"]["message"], "request timed out");
     assert_eq!(to_child(&out)[0]["method"], "notifications/cancelled");
     assert_eq!(to_child(&out)[0]["params"]["requestId"], hub);
@@ -574,9 +574,9 @@ fn failed_initialize_answers_queued_and_later_requests_with_an_error() {
         now,
     );
     assert_eq!(notes(&out), 1);
-    assert_eq!(to_client(&out, 1)[0]["error"]["code"], -32000);
+    assert_eq!(to_client(&out, 1)[0]["error"]["code"], -31000);
     let out = req(&mut m, 1, json!(2), "tools/list", now);
-    assert_eq!(to_client(&out, 1)[0]["error"]["code"], -32000);
+    assert_eq!(to_client(&out, 1)[0]["error"]["code"], -31000);
 }
 
 // ---- fix round 1 ---------------------------------------------------------
@@ -614,7 +614,7 @@ fn queued_request_times_out_when_child_never_starts() {
     let out = m.tick(now + T);
     let e = &to_client(&out, 1)[0];
     assert_eq!(e["id"], 3);
-    assert_eq!(e["error"]["code"], -32001);
+    assert_eq!(e["error"]["code"], -31001);
     assert_eq!(e["error"]["message"], "request timed out");
     assert!(to_child(&out).is_empty());
     // gone from the queue: it never reaches a later child
@@ -633,7 +633,7 @@ fn an_expired_queued_request_is_answered_not_served_when_the_child_gets_ready() 
     assert!(!methods(&out).contains(&json!("tools/list")));
     let e = &to_client(&out, 1)[0];
     assert_eq!(e["id"], 3);
-    assert_eq!(e["error"]["code"], -32001);
+    assert_eq!(e["error"]["code"], -31001);
     assert!(m.tick(now + T * 2).is_empty(), "answered once only");
 }
 
@@ -651,7 +651,7 @@ fn a_queued_request_keeps_its_first_deadline() {
     let out = m.tick(now + T);
     let e = &to_client(&out, 1)[0];
     assert_eq!(e["id"], 3);
-    assert_eq!(e["error"]["code"], -32001);
+    assert_eq!(e["error"]["code"], -31001);
 }
 
 #[test]
@@ -665,7 +665,7 @@ fn queued_request_times_out_when_child_keeps_crashing() {
         assert!(m.child_exited().is_empty());
     }
     let out = m.tick(now + T);
-    assert_eq!(to_client(&out, 1)[0]["error"]["code"], -32001);
+    assert_eq!(to_client(&out, 1)[0]["error"]["code"], -31001);
     assert!(to_child(&out).is_empty());
 }
 
@@ -787,9 +787,9 @@ fn subscribe_timeout_fails_waiters_and_cancels() {
     subscribe(&mut m, 1, 11, "u", now);
     subscribe(&mut m, 2, 22, "u", now);
     let out = m.tick(now + T);
-    assert_eq!(to_client(&out, 1)[0]["error"]["code"], -32001);
+    assert_eq!(to_client(&out, 1)[0]["error"]["code"], -31001);
     assert_eq!(to_client(&out, 2)[0]["id"], 22);
-    assert_eq!(to_client(&out, 2)[0]["error"]["code"], -32001);
+    assert_eq!(to_client(&out, 2)[0]["error"]["code"], -31001);
     assert_eq!(methods(&out), ["notifications/cancelled"]);
 }
 
@@ -802,7 +802,7 @@ fn child_exit_while_subscribe_pending_fails_both_and_does_not_resubscribe() {
     let out = m.child_exited();
     for (c, id) in [(1, 11), (2, 22)] {
         assert_eq!(to_client(&out, c)[0]["id"], id);
-        assert_eq!(to_client(&out, c)[0]["error"]["code"], -32000);
+        assert_eq!(to_client(&out, c)[0]["error"]["code"], -31000);
     }
     let out = start_legacy(&mut m, now, "s");
     assert_eq!(methods(&out), ["notifications/initialized"]);
@@ -878,7 +878,7 @@ fn in_flight_requests_are_capped_per_client() {
     assert!(to_child(&out).is_empty());
     let e = &to_client(&out, 1)[0];
     assert_eq!(e["id"], 9999);
-    assert_eq!(e["error"]["code"], -32000);
+    assert_eq!(e["error"]["code"], -31000);
     assert_eq!(e["error"]["message"], "too many requests in flight");
     assert_eq!(
         to_child(&req(&mut m, 2, json!(1), "tools/call", now)).len(),
@@ -990,7 +990,7 @@ fn initialize_timeout_fails_the_child_and_queued_requests() {
     assert!(m.failed());
     assert_eq!(notes(&out), 1);
     assert_eq!(to_client(&out, 1)[0]["id"], 4);
-    assert_eq!(to_client(&out, 1)[0]["error"]["code"], -32000);
+    assert_eq!(to_client(&out, 1)[0]["error"]["code"], -31000);
 }
 
 #[test]
@@ -1018,7 +1018,7 @@ fn a_late_reply_after_a_request_timeout_is_dropped() {
     let mut m = two_ready(now);
     let hub = to_child(&req(&mut m, 1, json!(4), "tools/call", now))[0]["id"].clone();
     let out = m.tick(now + T);
-    assert_eq!(to_client(&out, 1)[0]["error"]["code"], -32001);
+    assert_eq!(to_client(&out, 1)[0]["error"]["code"], -31001);
     let out = feed(
         &mut m,
         json!({"jsonrpc":"2.0","id":hub,"result":{}}),
@@ -1096,7 +1096,7 @@ fn cancel(m: &mut Mux, c: ClientId, rid: i64, now: Instant) -> Vec<Out> {
 fn is_too_many(out: &[Out], c: ClientId, msg: &str) -> bool {
     to_client(out, c)
         .iter()
-        .any(|v| v["error"]["code"] == -32000 && v["error"]["message"] == msg)
+        .any(|v| v["error"]["code"] == -31000 && v["error"]["message"] == msg)
 }
 
 #[test]
@@ -1479,7 +1479,7 @@ fn unsupported_version_error_does_not_fall_back_to_initialize() {
     assert!(to_child(&out).is_empty());
     assert_eq!(notes(&out), 1);
     assert_eq!(to_client(&out, 1)[0]["id"], 5);
-    assert_eq!(to_client(&out, 1)[0]["error"]["code"], -32000);
+    assert_eq!(to_client(&out, 1)[0]["error"]["code"], -31000);
     assert_eq!(
         to_client(&out, 1)[0]["error"]["message"],
         "mcp server speaks no supported version"
@@ -1529,7 +1529,7 @@ fn input_required_for_a_legacy_client_becomes_an_error() {
     );
     let e = &to_client(&out, 1)[0];
     assert_eq!(e["id"], 8);
-    assert_eq!(e["error"]["code"], -32000);
+    assert_eq!(e["error"]["code"], -31000);
     assert_eq!(
         e["error"]["message"],
         "server requires input not supported through the hub"
@@ -1582,7 +1582,7 @@ fn stateless_keeps_progress_cancel_caps_detach_timeout_and_restart() {
     assert_eq!(to_child(&out).len(), MAX_IN_FLIGHT_PER_CLIENT);
     let hub = to_child(&req(&mut m, 2, json!(1), "tools/call", now))[0]["id"].clone();
     let out = m.tick(now + T);
-    assert_eq!(to_client(&out, 2)[0]["error"]["code"], -32001);
+    assert_eq!(to_client(&out, 2)[0]["error"]["code"], -31001);
     assert_eq!(to_child(&out)[0]["params"]["requestId"], hub);
     // child exit fails in flight and returns to the probe
     req(&mut m, 2, json!(2), "tools/call", now);
@@ -1854,7 +1854,7 @@ fn one_client_can_mix_legacy_and_modern_requests() {
         now,
     );
     assert_eq!(to_client(&out, 1)[0]["id"], 1);
-    assert_eq!(to_client(&out, 1)[0]["error"]["code"], -32000);
+    assert_eq!(to_client(&out, 1)[0]["error"]["code"], -31000);
 }
 
 #[test]
@@ -2349,7 +2349,7 @@ fn a_listen_without_ack_times_out_cancels_and_frees_its_slot() {
     let r = to_client(&out, 1);
     assert_eq!(r.len(), 1);
     assert_eq!(r[0]["id"], 11);
-    assert_eq!(r[0]["error"]["code"], -32001);
+    assert_eq!(r[0]["error"]["code"], -31001);
     let c = to_child(&out);
     assert_eq!(c[0]["method"], "notifications/cancelled");
     assert_eq!(c[0]["params"]["requestId"], h);
@@ -2433,7 +2433,7 @@ fn a_child_exit_ends_open_streams_with_a_cancel_only() {
     let r = to_client(&out, 1);
     assert_eq!(r.len(), 2);
     assert!(r.contains(&json!({"jsonrpc":"2.0","id":12,
-        "error":{"code":-32000,"message":"mcp server restarted"}})));
+        "error":{"code":-31000,"message":"mcp server restarted"}})));
     assert!(r.contains(&cancelled(json!(11))));
     assert!(r.iter().all(|v| v.get("result").is_none()));
     assert_eq!(m.listening(), 0);
@@ -2644,4 +2644,26 @@ fn a_malformed_modern_request_is_invalid_params_not_legacy() {
         }
     }
     assert_eq!(m.in_flight(), 0);
+}
+
+// The hub's own codes moved out of -32000/-32001; an MCP server's error keeps its own code.
+#[test]
+fn a_child_error_code_passes_unchanged() {
+    let mut m = Mux::new("docs", T);
+    let now = Instant::now();
+    ready(&mut m, now);
+    m.client_attached(1);
+    for (rid, code) in [(4, -32000), (5, -32001)] {
+        let hub = to_child(&req(&mut m, 1, json!(rid), "tools/call", now))[0]["id"].clone();
+        let out = feed(
+            &mut m,
+            json!({"jsonrpc":"2.0","id":hub,"error":{"code":code,"message":"from the server"}}),
+            now,
+        );
+        assert_eq!(
+            to_client(&out, 1),
+            vec![json!({"jsonrpc":"2.0","id":rid,
+                "error":{"code":code,"message":"from the server"}})]
+        );
+    }
 }

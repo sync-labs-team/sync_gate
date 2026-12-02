@@ -156,7 +156,7 @@ fn child_crash_restarts_and_clients_keep_working() {
     // The request in flight fails; the client stays connected.
     let failed = c.recv();
     assert_eq!(failed["id"], 1);
-    assert_eq!(failed["error"]["code"], -32000);
+    assert_eq!(failed["error"]["code"], -31000);
     wait_until("the crash to be seen", || docs(&hub).instances == 0);
     let after_crash = Instant::now();
     // A new request waits for the next child. The ticks are relative to the crash bounds, not
@@ -1615,7 +1615,7 @@ fn listens_are_capped_per_client_across_units() {
     c.send(listen_line(116));
     let r = c.recv();
     assert_eq!(r["id"], 116, "{r}");
-    assert_eq!(r["error"]["code"], -32000, "{r}");
+    assert_eq!(r["error"]["code"], -31000, "{r}");
     assert_eq!(r["error"]["message"], "too many subscriptions", "{r}");
     hub.shutdown();
 }
@@ -1643,7 +1643,7 @@ fn queued_listens_respect_the_cap_across_units() {
         ack_listen(&mut second, req);
     }
     let r = recv_id(&c, 117);
-    assert_eq!(r["error"]["code"], -32000, "{r}");
+    assert_eq!(r["error"]["code"], -31000, "{r}");
     assert_eq!(r["error"]["message"], "too many subscriptions", "{r}");
     hub.shutdown();
 }
@@ -1735,7 +1735,7 @@ fn a_queued_request_times_out() {
     replies.sort_by_key(|r| r["id"].as_u64());
     let queued_reply = &replies[1];
     assert_eq!(queued_reply["id"], 2);
-    assert_eq!(queued_reply["error"]["code"], -32001);
+    assert_eq!(queued_reply["error"]["code"], -31001);
     assert_eq!(queued_reply["error"]["message"], "request timed out");
     assert_eq!(queued(&hub), 0);
     hub.shutdown();
@@ -1763,7 +1763,7 @@ fn a_hub_queued_request_keeps_its_first_deadline() {
     hub.tick(t0 + Duration::from_millis(2050));
     let e = c.recv();
     assert_eq!(e["id"], 2);
-    assert_eq!(e["error"]["code"], -32001);
+    assert_eq!(e["error"]["code"], -31001);
     hub.shutdown();
 }
 
@@ -1786,7 +1786,7 @@ fn an_expired_hub_queued_request_never_reaches_the_server() {
     assert_eq!(c.recv()["id"], 1);
     let e = c.recv();
     assert_eq!(e["id"], 2);
-    assert_eq!(e["error"]["code"], -32001);
+    assert_eq!(e["error"]["code"], -31001);
     // The server reads its stdin in order: had request 2 gone out, it would come first.
     c.send(request(3, "tools/list"));
     assert_eq!(
@@ -1807,7 +1807,7 @@ fn the_hub_queue_is_bounded_per_client() {
     c.send(request(cap + 2, "tools/call"));
     let busy = c.recv();
     assert_eq!(busy["id"], cap + 2);
-    assert_eq!(busy["error"]["code"], -32000);
+    assert_eq!(busy["error"]["code"], -31000);
     assert_eq!(busy["error"]["message"], "mcp server busy");
     assert_eq!(queued(&hub), cap as usize);
     hub.shutdown();
@@ -1918,7 +1918,7 @@ fn a_crash_of_the_second_instance_fails_only_its_own_requests() {
     l.kill(&mut second);
     let failed = c.recv();
     assert_eq!(failed["id"], 2);
-    assert_eq!(failed["error"]["code"], -32000);
+    assert_eq!(failed["error"]["code"], -31000);
     wait_until("the crash to be seen", || docs(&hub).instances == 1);
     reply_to(&mut first, &held[0]);
     assert_eq!(c.recv()["id"], 1);
@@ -2062,7 +2062,7 @@ fn the_hub_queue_byte_bound_answers_busy() {
     c.send(big(3));
     let busy = c.recv();
     assert_eq!(busy["id"], 3);
-    assert_eq!(busy["error"]["code"], -32000);
+    assert_eq!(busy["error"]["code"], -31000);
     assert_eq!(busy["error"]["message"], "mcp server busy");
     assert_eq!(queued(&hub), 1);
     hub.shutdown();
@@ -3111,7 +3111,7 @@ fn a_deep_json_request_during_crash_backoff_is_answered() {
     queue_in_the_mux(&mut c, &deep_request(2, DEEPEST_OK));
     hub.tick(Instant::now() + Duration::from_secs(301));
     let late = recv_id(&c, 2);
-    assert_eq!(late["error"]["code"], -32001, "{late}");
+    assert_eq!(late["error"]["code"], -31001, "{late}");
     hub.shutdown();
 }
 

@@ -481,7 +481,7 @@ fn hub_lost_mid_session_replays_initialize_and_fails_in_flight() {
     assert_eq!(s.out.reply(0)["result"], json!({"hub":"initialize"}));
     s.send(request(5, "tools/call"));
     let e = s.out.reply(5);
-    assert_eq!(e["error"]["code"], -32000, "{e}");
+    assert_eq!(e["error"]["code"], -31000, "{e}");
     assert_eq!(
         e["error"]["message"],
         "hub connection lost; request not completed"
@@ -527,7 +527,7 @@ fn client_cancel(tag: &str, line: String) {
     s.stdin.as_ref().unwrap().send(line.into_bytes()).unwrap();
     s.send(request(6, "tools/call"));
     // A request that was not cancelled still fails when the hub is lost.
-    assert_eq!(s.out.reply(6)["error"]["code"], -32000);
+    assert_eq!(s.out.reply(6)["error"]["code"], -31000);
     s.send(request(7, "tools/list"));
     s.out.reply(7);
     assert_eq!(s.finish(), 0);
@@ -593,7 +593,7 @@ fn a_request_the_hub_cancelled_gets_no_lost_hub_error() {
         s.out.json().iter().any(|v| v["params"]["requestId"] == 7)
     });
     s.send(request(8, "tools/call"));
-    assert_eq!(s.out.reply(8)["error"]["code"], -32000);
+    assert_eq!(s.out.reply(8)["error"]["code"], -31000);
     s.send(request(9, "tools/list"));
     s.out.reply(9);
     assert_eq!(s.finish(), 0);
@@ -897,7 +897,7 @@ fn replay_failure(spec: &str) {
         assert_eq!(replies.len(), 1, "id {id}: {}", s.out.text());
         assert_eq!(
             replies[0]["error"],
-            json!({"code":-32000,"message":"hub connection lost; direct server unavailable"})
+            json!({"code":-31000,"message":"hub connection lost; direct server unavailable"})
         );
     }
     assert_eq!(
@@ -968,7 +968,7 @@ fn cut_client_line(with_id: bool) {
         assert_eq!(replies.len(), 1, "large request was lost: {}", s.out.text());
         assert_eq!(
             replies[0]["error"],
-            json!({"code":-32000,"message":"hub connection lost; request not completed"})
+            json!({"code":-31000,"message":"hub connection lost; request not completed"})
         );
     } else {
         assert_eq!(s.err.text().matches("sync_gate_mcp: a large request was cut by the hub loss and could not be completed").count(),1);
@@ -1429,7 +1429,7 @@ fn fallback_spawn_failure(command: String, code: i32) {
     for id in [5, 6] {
         assert_eq!(
             s.out.reply(id)["error"],
-            json!({"code":-32000,"message":"hub connection lost; direct server unavailable"})
+            json!({"code":-31000,"message":"hub connection lost; direct server unavailable"})
         );
     }
     s.stdin = None;

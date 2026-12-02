@@ -56,8 +56,8 @@ use std::sync::mpsc::{self, Receiver, SyncSender};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use sync_gate_core::{
-    Config, ConfigLoadError, HubHello, HubReply, Kind, McpMode, McpServer, McpStatus, classify,
-    error_response,
+    Config, ConfigLoadError, HUB_ERROR, HUB_TIMEOUT, HubHello, HubReply, Kind, McpMode, McpServer,
+    McpStatus, classify, error_response,
 };
 use sync_gate_hub::{
     ClientId, MAX_LISTENS_PER_CLIENT, MAX_MESSAGE_BYTES, MAX_QUEUED_BYTES_PER_CLIENT,
@@ -1691,7 +1691,7 @@ impl Inner {
             Kind::Request { id: rid, method }
                 if method == "subscriptions/listen" && listens_full(g, c) =>
             {
-                let e = error_response(&rid, -32000, "too many subscriptions").to_string();
+                let e = error_response(&rid, HUB_ERROR, "too many subscriptions").to_string();
                 self.dispatch(server, g, 0, vec![Out::ToClient(c, e)], now);
             }
             Kind::Request { id: rid, method } if method != "initialize" => {
@@ -1768,7 +1768,7 @@ impl Inner {
             .filter(|w| w.client == c)
             .fold((0, 0), |(n, b), w| (n + 1, b + w.line.len()));
         if n >= MAX_QUEUED_PER_CLIENT || bytes + line.len() > MAX_QUEUED_BYTES_PER_CLIENT {
-            let busy = error_response(&rid, -32000, "mcp server busy").to_string();
+            let busy = error_response(&rid, HUB_ERROR, "mcp server busy").to_string();
             return self.dispatch(server, g, 0, vec![Out::ToClient(c, busy)], now);
         }
         g.queue.push_back(Waiting {
@@ -1789,7 +1789,7 @@ impl Inner {
             .partition(|w| now >= w.deadline);
         g.queue = keep.into();
         for w in expired {
-            let e = error_response(&w.rid, -32001, "request timed out").to_string();
+            let e = error_response(&w.rid, HUB_TIMEOUT, "request timed out").to_string();
             self.dispatch(server, g, 0, vec![Out::ToClient(w.client, e)], now);
         }
     }
@@ -1807,7 +1807,7 @@ impl Inner {
                     let Some(w) = g.queue.remove(i) else { break };
                     // Listens that waited here were not counted: check the cap again.
                     if w.listen && listens_full(g, w.client) {
-                        let e = error_response(&w.rid, -32000, "too many subscriptions");
+                        let e = error_response(&w.rid, HUB_ERROR, "too many subscriptions");
                         let e = vec![Out::ToClient(w.client, e.to_string())];
                         self.dispatch(server, g, 0, e, now);
                     } else {
@@ -2161,7 +2161,7 @@ fn keeps_crashing(id: ClientId, line: &str) -> Vec<Out> {
     match classify(&v) {
         Kind::Request { id: rid, .. } => vec![Out::ToClient(
             id,
-            error_response(&rid, -32000, KEEPS_CRASHING).to_string(),
+            error_response(&rid, HUB_ERROR, KEEPS_CRASHING).to_string(),
         )],
         _ => Vec::new(),
     }

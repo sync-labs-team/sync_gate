@@ -9,7 +9,7 @@ use std::sync::atomic::Ordering;
 use std::sync::mpsc::{self, Receiver, Sender, SyncSender};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
-use sync_gate_core::{Kind, McpServer, classify, error_response};
+use sync_gate_core::{HUB_ERROR, Kind, McpServer, classify, error_response};
 
 const MAX_PARSED_LINE: usize = 1 << 20;
 /// Bytes of content, not of memory: the stored `initialize` (kept across pieces for replay) and
@@ -484,7 +484,7 @@ impl Session<'_> {
         }
         for key in std::mem::take(&mut self.flight) {
             if let Ok(id) = serde_json::from_str::<Value>(&key) {
-                self.put(format!("{}\n", error_response(&id, -32000, message)).as_bytes());
+                self.put(format!("{}\n", error_response(&id, HUB_ERROR, message)).as_bytes());
             }
         }
     }

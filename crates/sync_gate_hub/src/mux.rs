@@ -23,7 +23,7 @@
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
 use std::time::{Duration, Instant};
-use sync_gate_core::{Kind, classify, error_response, result_response};
+use sync_gate_core::{HUB_ERROR, HUB_TIMEOUT, Kind, classify, error_response, result_response};
 
 pub type ClientId = u32;
 
@@ -271,12 +271,12 @@ impl Mux {
                         push_client(
                             &mut out,
                             c,
-                            error_response(&id, -32000, "mcp server restarted"),
+                            error_response(&id, HUB_ERROR, "mcp server restarted"),
                         );
                     }
                 }
                 Role::Subscribe(uri) => {
-                    self.fail_subscribe(&uri, who, -32000, "mcp server restarted", &mut out)
+                    self.fail_subscribe(&uri, who, HUB_ERROR, "mcp server restarted", &mut out)
                 }
                 // Active uris stay and are restored by the next child.
                 Role::Resub(_) => {}
@@ -370,13 +370,13 @@ impl Mux {
             "{}: child speaks no supported protocol version",
             self.server
         )));
-        self.fail_queued(-32000, NO_VERSION, out);
+        self.fail_queued(HUB_ERROR, NO_VERSION, out);
     }
 
     fn set_failed(&mut self, why: &str, rejected: bool, out: &mut Vec<Out>) {
         self.phase = Phase::Failed { rejected };
         out.push(Out::Note(format!("{}: {why}", self.server)));
-        self.fail_queued(-32000, "mcp server failed to initialize", out);
+        self.fail_queued(HUB_ERROR, "mcp server failed to initialize", out);
     }
 
     fn set_ready(&mut self, result: Value, now: Instant, out: &mut Vec<Out>) {
@@ -429,7 +429,7 @@ impl Mux {
                     push_client(
                         out,
                         c,
-                        error_response(&q.msg["id"], -32001, "request timed out"),
+                        error_response(&q.msg["id"], HUB_TIMEOUT, "request timed out"),
                     );
                 } else if let Kind::Request { id, method } = classify(&q.msg) {
                     self.serve(c, id, &method, q.msg, q.deadline, out);
@@ -473,7 +473,7 @@ impl Mux {
                 push_client(
                     &mut out,
                     *c,
-                    error_response(&q.msg["id"], -32001, "request timed out"),
+                    error_response(&q.msg["id"], HUB_TIMEOUT, "request timed out"),
                 );
             }
         }
@@ -494,12 +494,12 @@ impl Mux {
                         push_client(
                             &mut out,
                             c,
-                            error_response(&rid, -32001, "request timed out"),
+                            error_response(&rid, HUB_TIMEOUT, "request timed out"),
                         );
                     }
                 }
                 Role::Subscribe(uri) => {
-                    self.fail_subscribe(&uri, who, -32001, "request timed out", &mut out)
+                    self.fail_subscribe(&uri, who, HUB_TIMEOUT, "request timed out", &mut out)
                 }
                 Role::Resub(uri) => self.drop_restored(&uri, &mut out),
             }
@@ -688,7 +688,7 @@ impl Mux {
             Phase::Failed { .. } => push_client(
                 out,
                 c,
-                error_response(&rid, -32000, "mcp server failed to initialize"),
+                error_response(&rid, HUB_ERROR, "mcp server failed to initialize"),
             ),
             Phase::Stopped | Phase::Probing { .. } | Phase::Initializing { .. } => {
                 let Some(cl) = self.clients.get_mut(&c) else {
@@ -697,7 +697,11 @@ impl Mux {
                 if cl.queue.len() >= MAX_QUEUED_PER_CLIENT
                     || cl.queued_bytes + bytes > MAX_QUEUED_BYTES_PER_CLIENT
                 {
-                    push_client(out, c, error_response(&rid, -32000, "mcp server not ready"));
+                    push_client(
+                        out,
+                        c,
+                        error_response(&rid, HUB_ERROR, "mcp server not ready"),
+                    );
                 } else {
                     cl.queued_bytes += bytes;
                     cl.queue.push_back(Queued {
@@ -818,7 +822,7 @@ impl Mux {
             push_client(
                 out,
                 c,
-                error_response(&rid, -32000, "too many requests in flight"),
+                error_response(&rid, HUB_ERROR, "too many requests in flight"),
             )
         };
         let uri = v
@@ -846,7 +850,7 @@ impl Mux {
                     push_client(
                         out,
                         c,
-                        error_response(&rid, -32000, "too many subscriptions"),
+                        error_response(&rid, HUB_ERROR, "too many subscriptions"),
                     );
                 } else if over {
                     too_many(out);
@@ -893,7 +897,7 @@ impl Mux {
                     push_client(
                         out,
                         c,
-                        error_response(&rid, -32000, "too many subscriptions"),
+                        error_response(&rid, HUB_ERROR, "too many subscriptions"),
                     );
                     return;
                 }
@@ -1139,7 +1143,7 @@ impl Mux {
                                 .is_some_and(|t| t != "complete");
                             if p.strict && needs_input {
                                 let m = "server requires input not supported through the hub";
-                                push_client(out, c, error_response(&p.orig_id, -32000, m));
+                                push_client(out, c, error_response(&p.orig_id, HUB_ERROR, m));
                                 return;
                             }
                             v["id"] = p.orig_id;
@@ -1368,7 +1372,7 @@ fn unsupported_reply(rid: &Value, v: &Value) -> Value {
         .and_then(Value::as_str);
     match version.filter(|_| is_modern(method, v, true)) {
         Some(ver) => version_error(rid, ver, &[]),
-        None => error_response(rid, -32000, NO_VERSION),
+        None => error_response(rid, HUB_ERROR, NO_VERSION),
     }
 }
 
