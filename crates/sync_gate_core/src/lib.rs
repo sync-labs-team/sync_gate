@@ -24,7 +24,7 @@ pub use config::{
     shims_dir_from,
 };
 pub use cost::{CostModel, Estimate, MIB, PRIOR_HEAVY, PRIOR_LIGHT};
-pub use jsonrpc::{Kind, classify, error_response, result_response};
+pub use jsonrpc::{HUB_ERROR, HUB_TIMEOUT, Kind, classify, error_response, result_response};
 pub use pressure::{JobSample, Verdict, analyze, under_pressure};
 pub use private_dir::{
     DirState, check_private_dir, check_private_file, is_in_use, is_refusal, open_private_file,

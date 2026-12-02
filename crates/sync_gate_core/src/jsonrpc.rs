@@ -33,6 +33,11 @@ pub fn classify(v: &Value) -> Kind {
     }
 }
 
+/// Errors sync_gate makes itself: outside -32768..-32000 (MCP 2026-07-28, Basic, Error Codes).
+pub const HUB_ERROR: i64 = -31000;
+/// A request sync_gate gave up waiting on; outside -32768..-32000 like `HUB_ERROR`.
+pub const HUB_TIMEOUT: i64 = -31001;
+
 pub fn error_response(id: &Value, code: i64, message: &str) -> Value {
     json!({"jsonrpc": "2.0", "id": id, "error": {"code": code, "message": message}})
 }
