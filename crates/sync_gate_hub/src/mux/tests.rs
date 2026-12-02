@@ -2191,8 +2191,8 @@ fn a_modern_request_without_client_capabilities_is_invalid_params() {
 // `notifications/subscriptions/acknowledged` first, carrying the subscription id (the listen
 // request's id) in `_meta`; types it does not support are omitted. The hub opens no stream on
 // the child, so it honors none: an empty filter, nothing sent to the child, then a completion
-// result that ends the subscription at once (basic/index: all implementations MUST support the
-// message patterns).
+// result that ends the subscription at once. Cancellation (basic/patterns/cancellation)
+// requires a notifications/cancelled referencing the listen request id.
 #[test]
 fn subscriptions_listen_is_acknowledged_with_no_notification_types() {
     let now = Instant::now();
@@ -2206,8 +2206,8 @@ fn subscriptions_listen_is_acknowledged_with_no_notification_types() {
     let sent = to_client(&out, 1);
     assert_eq!(
         sent.len(),
-        2,
-        "the acknowledgment, then the end of the stream"
+        3,
+        "the acknowledgment, completion, then cancellation"
     );
     assert_eq!(
         sent[0],
@@ -2221,6 +2221,10 @@ fn subscriptions_listen_is_acknowledged_with_no_notification_types() {
         json!({"jsonrpc":"2.0","id":11,"result":{"resultType":"complete",
             "_meta":{"io.modelcontextprotocol/subscriptionId":11}}})
     );
+    assert_eq!(
+        sent[2],
+        json!({"jsonrpc":"2.0","method":"notifications/cancelled","params":{"requestId":11}})
+    );
     assert_eq!(m.in_flight(), 0);
     assert!(!m.holds_subscriptions(1));
     // the child's list_changed still does not reach it
@@ -2230,6 +2234,50 @@ fn subscriptions_listen_is_acknowledged_with_no_notification_types() {
         now,
     );
     assert!(to_client(&out, 1).is_empty());
+}
+
+#[test]
+fn a_modern_listen_on_a_legacy_child_is_closed_by_the_hub() {
+    let now = Instant::now();
+    let mut m = two_ready(now);
+    let mut line: Value =
+        serde_json::from_str(&modern_line(11, "subscriptions/listen", json!({}))).unwrap();
+    line["params"]["notifications"] = json!({"toolsListChanged":true});
+    let out = m.client_line(1, &line.to_string(), now);
+    assert!(to_child(&out).is_empty());
+    assert_eq!(
+        to_client(&out, 1),
+        vec![
+            json!({"jsonrpc":"2.0","method":"notifications/subscriptions/acknowledged",
+                "params":{"_meta":{"io.modelcontextprotocol/subscriptionId":11},"notifications":{}}}),
+            json!({"jsonrpc":"2.0","id":11,"result":{"resultType":"complete",
+                "_meta":{"io.modelcontextprotocol/subscriptionId":11}}}),
+            json!({"jsonrpc":"2.0","method":"notifications/cancelled","params":{"requestId":11}}),
+        ]
+    );
+    assert_eq!(m.in_flight(), 0);
+    assert!(to_client(&out, 2).is_empty());
+}
+
+#[test]
+fn a_text_listen_id_comes_back_as_text_in_all_three_messages() {
+    let now = Instant::now();
+    let mut m = stateless_two(now);
+    let line = json!({"jsonrpc":"2.0","id":"s1","method":"subscriptions/listen",
+        "params":{"_meta":{MODERN_META:"2026-07-28","io.modelcontextprotocol/clientCapabilities":{}},
+            "notifications":{"toolsListChanged":true}}});
+    let out = m.client_line(1, &line.to_string(), now);
+    assert!(to_child(&out).is_empty());
+    assert_eq!(
+        to_client(&out, 1),
+        vec![
+            json!({"jsonrpc":"2.0","method":"notifications/subscriptions/acknowledged",
+                "params":{"_meta":{"io.modelcontextprotocol/subscriptionId":"s1"},"notifications":{}}}),
+            json!({"jsonrpc":"2.0","id":"s1","result":{"resultType":"complete",
+                "_meta":{"io.modelcontextprotocol/subscriptionId":"s1"}}}),
+            json!({"jsonrpc":"2.0","method":"notifications/cancelled","params":{"requestId":"s1"}}),
+        ]
+    );
 }
 
 // MCP 2026-07-28 basic/versioning: the hub answers -32022 for any version but 2026-07-28, so its

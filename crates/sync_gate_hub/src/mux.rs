@@ -790,19 +790,7 @@ impl Mux {
             ("server/discover", _) => {
                 push_client(out, c, error_response(&rid, -32601, "method not found"))
             }
-            // The hub opens no stream on the child, so it agrees to no notification type: an empty
-            // acknowledgment, then a graceful end of the stream ("Graceful Closure").
-            ("subscriptions/listen", _) if stateless && modern => {
-                let meta = json!({META_SUBSCRIPTION: rid});
-                let params = json!({"_meta": meta.clone(), "notifications": {}});
-                let method = "notifications/subscriptions/acknowledged";
-                push_client(
-                    out,
-                    c,
-                    json!({"jsonrpc":"2.0","method":method,"params":params}),
-                );
-                local(out, json!({"_meta": meta}));
-            }
+            ("subscriptions/listen", _) if modern => close_listen(out, c, &rid),
             // A legacy client on a stateless child: it was offered no subscribe, so none is served.
             ("resources/subscribe" | "resources/unsubscribe" | "subscriptions/listen", _)
                 if stateless =>
@@ -1266,6 +1254,27 @@ fn inject_meta(msg: &mut Value) {
 
 fn hub_info() -> Value {
     json!({"name": "sync_gate_hub", "version": env!("CARGO_PKG_VERSION")})
+}
+
+fn close_listen(out: &mut Vec<Out>, c: ClientId, rid: &Value) {
+    let meta = json!({META_SUBSCRIPTION: rid});
+    let params = json!({"_meta": meta.clone(), "notifications": {}});
+    push_client(
+        out,
+        c,
+        json!({"jsonrpc":"2.0","method":"notifications/subscriptions/acknowledged","params":params}),
+    );
+    push_client(
+        out,
+        c,
+        result_response(rid, json!({"resultType":"complete","_meta":meta})),
+    );
+    // Cancellation (basic/patterns/cancellation) requires notification when the server closes a listen.
+    push_client(
+        out,
+        c,
+        json!({"jsonrpc":"2.0","method":"notifications/cancelled","params":{"requestId":rid}}),
+    );
 }
 
 fn cancel_to_child(params: &Value) -> Out {
