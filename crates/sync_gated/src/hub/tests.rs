@@ -1524,6 +1524,130 @@ fn hub_scales_to_two_and_back() {
     hub.shutdown();
 }
 
+fn listen_line(id: u64) -> Value {
+    json!({"jsonrpc":"2.0","id":id,"method":"subscriptions/listen","params":{
+        "_meta":{"io.modelcontextprotocol/protocolVersion":"2026-07-28",
+            "io.modelcontextprotocol/clientCapabilities":{}},
+        "notifications":{"toolsListChanged":true}}})
+}
+
+/// The child acknowledges the listen `req` it read.
+fn ack_listen(child: &mut FakeChild, req: &Value) {
+    assert_eq!(req["method"], "subscriptions/listen", "{req}");
+    let params = json!({"_meta":{"io.modelcontextprotocol/subscriptionId":req["id"]},
+        "notifications":req["params"]["notifications"]});
+    child.send(
+        json!({"jsonrpc":"2.0","method":"notifications/subscriptions/acknowledged",
+        "params":params}),
+    );
+}
+
+// Shrinking drops a unit without telling its clients: one holding an open stream stays.
+#[test]
+fn an_open_stream_keeps_its_unit_from_shrinking() {
+    let l = Arc::new(FakeLauncher::default());
+    let hub = pool_hub(&l, 2, 1);
+    let (mut c, mut first) = pool_client(&hub, &l, false);
+    let busy = overflow(&hub, &mut c, &first, 1..=2, 1);
+    let mut second = grow(&hub, &l, false);
+    let req = second.next();
+    reply_to(&mut second, &req);
+    assert_eq!(c.recv()["id"], 2);
+    // The first unit is full: the listen goes to the second.
+    c.send(listen_line(3));
+    let req = second.next();
+    ack_listen(&mut second, &req);
+    assert_eq!(
+        c.recv()["method"],
+        "notifications/subscriptions/acknowledged"
+    );
+    reply_to(&mut first, &busy[0]);
+    assert_eq!(c.recv()["id"], 1);
+    hub.tick(Instant::now() + SHRINK_IDLE + Duration::from_secs(1));
+    assert_eq!(docs(&hub).instances, 2, "shrunk with a stream open");
+    c.send(json!({"jsonrpc":"2.0","method":"notifications/cancelled","params":{"requestId":3}}));
+    assert_eq!(second.next()["method"], "notifications/cancelled");
+    hub.tick(Instant::now() + Duration::from_secs(60));
+    assert_eq!(docs(&hub).instances, 2, "shrunk before SHRINK_IDLE");
+    hub.tick(Instant::now() + SHRINK_IDLE + Duration::from_secs(1));
+    assert_eq!(docs(&hub).instances, 1);
+    hub.shutdown();
+}
+
+/// A pool of 2 units of 8 in flight each, both ready and idle, and its client.
+fn two_idle_units(l: &Arc<FakeLauncher>) -> (Hub, TestClient, FakeChild, FakeChild) {
+    let hub = pool_hub(l, 2, 8);
+    let (mut c, mut first) = pool_client(&hub, l, false);
+    let mine = overflow(&hub, &mut c, &first, 1..=9, 8);
+    let mut second = grow(&hub, l, false);
+    let theirs = second.next();
+    for req in &mine {
+        reply_to(&mut first, req);
+    }
+    reply_to(&mut second, &theirs);
+    assert_eq!(reply_ids(&c, 9), (1..=9).collect());
+    (hub, c, first, second)
+}
+
+#[test]
+fn listens_are_capped_per_client_across_units() {
+    let l = Arc::new(FakeLauncher::default());
+    let (hub, mut c, mut first, mut second) = two_idle_units(&l);
+    // Both units are idle, so the least loaded one alternates: 8 listens on each. Acks only
+    // once all are routed: an earlier one frees room and changes where the next goes.
+    for id in 100..116 {
+        c.send(listen_line(id));
+    }
+    let a: Vec<Value> = (0..8).map(|_| first.next()).collect();
+    let b: Vec<Value> = (0..8).map(|_| second.next()).collect();
+    for req in &a {
+        ack_listen(&mut first, req);
+    }
+    for req in &b {
+        ack_listen(&mut second, req);
+    }
+    for _ in 0..16 {
+        assert_eq!(
+            c.recv()["method"],
+            "notifications/subscriptions/acknowledged"
+        );
+    }
+    c.send(listen_line(116));
+    let r = c.recv();
+    assert_eq!(r["id"], 116, "{r}");
+    assert_eq!(r["error"]["code"], -32000, "{r}");
+    assert_eq!(r["error"]["message"], "too many subscriptions", "{r}");
+    hub.shutdown();
+}
+
+// A listen that waited in the hub queue is checked against the cap again when it leaves it.
+#[test]
+fn queued_listens_respect_the_cap_across_units() {
+    let l = Arc::new(FakeLauncher::default());
+    let (hub, mut c, mut first, mut second) = two_idle_units(&l);
+    // 15 opening listens (8 and 7) and a call fill both units; 2 more listens wait in the hub.
+    for id in 100..115 {
+        c.send(listen_line(id));
+    }
+    let a: Vec<Value> = (0..8).map(|_| first.next()).collect();
+    let b: Vec<Value> = (0..7).map(|_| second.next()).collect();
+    c.send(request(200, "tools/call"));
+    assert_eq!(second.next()["method"], "tools/call");
+    c.send(listen_line(116));
+    c.send(listen_line(117));
+    wait_until("the 2 listens to queue in the hub", || queued(&hub) == 2);
+    for req in &a {
+        ack_listen(&mut first, req);
+    }
+    for req in &b {
+        ack_listen(&mut second, req);
+    }
+    let r = recv_id(&c, 117);
+    assert_eq!(r["error"]["code"], -32000, "{r}");
+    assert_eq!(r["error"]["message"], "too many subscriptions", "{r}");
+    hub.shutdown();
+}
+
 #[test]
 fn subscriber_stays_on_its_instance() {
     let l = Arc::new(FakeLauncher::default());
