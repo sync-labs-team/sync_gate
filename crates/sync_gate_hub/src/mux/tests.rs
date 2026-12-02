@@ -2440,6 +2440,60 @@ fn a_child_exit_ends_open_streams_with_a_cancel_only() {
     assert_eq!(m.in_flight(), 0);
 }
 
+// The child ends a stream with a result (SHOULD) and a cancellation (MUST), in either order: the
+// first one closes it for the client, the hub adds the cancellation after a result, and whatever
+// comes second reaches nobody.
+#[test]
+fn a_child_result_ends_the_stream_with_a_cancel_after_it() {
+    let now = Instant::now();
+    let mut m = stateless_two(now);
+    let h = open(&mut m, 1, json!(11), json!({"toolsListChanged":true}), now);
+    let done = json!({"jsonrpc":"2.0","id":h,"result":{"resultType":"complete","_meta":{SID: h}}});
+    let out = feed(&mut m, done, now);
+    assert_eq!(
+        to_client(&out, 1),
+        vec![
+            json!({"jsonrpc":"2.0","id":11,"result":{"resultType":"complete","_meta":{SID: 11}}}),
+            cancelled(json!(11)),
+        ]
+    );
+    assert!(to_client(&out, 2).is_empty());
+    assert_eq!(m.listening(), 0);
+    assert_eq!(m.listens(1), 0);
+    let out = feed(&mut m, cancelled(h.clone()), now);
+    assert!(
+        !any_client(&out),
+        "the child's cancel after its result reaches nobody"
+    );
+    let out = feed(&mut m, on_stream(TOOLS_CHANGED, h, json!({})), now);
+    assert!(!any_client(&out));
+}
+
+#[test]
+fn a_child_cancel_ends_the_stream_without_a_result() {
+    let now = Instant::now();
+    let mut m = stateless_two(now);
+    let h = open(
+        &mut m,
+        1,
+        json!("s1"),
+        json!({"toolsListChanged":true}),
+        now,
+    );
+    let mut note = cancelled(h.clone());
+    note["params"]["_meta"] = json!({SID: h});
+    let out = feed(&mut m, note, now);
+    assert_eq!(to_client(&out, 1), vec![cancelled(json!("s1"))]);
+    assert!(to_client(&out, 2).is_empty());
+    assert_eq!(m.listening(), 0);
+    let done = json!({"jsonrpc":"2.0","id":h,"result":{"resultType":"complete"}});
+    let out = feed(&mut m, done, now);
+    assert!(
+        !any_client(&out),
+        "a result after the child's cancel reaches nobody"
+    );
+}
+
 #[test]
 fn an_active_stream_never_expires() {
     let now = Instant::now();

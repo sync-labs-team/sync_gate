@@ -1114,6 +1114,18 @@ impl Mux {
                 _ => self.set_failed("child rejected initialize", true, out),
             },
             _ => {
+                // The child ended an open stream: its reply, then the cancellation the spec requires.
+                if let Some(s) = self.streams.remove(&hub) {
+                    v["id"] = s.orig_id.clone();
+                    if let Some(sid) =
+                        v.pointer_mut("/result/_meta/io.modelcontextprotocol~1subscriptionId")
+                    {
+                        *sid = s.orig_id.clone();
+                    }
+                    push_client_raw(out, s.client, &v);
+                    push_client(out, s.client, cancelled(&s.orig_id));
+                    return;
+                }
                 // Unknown ids (cancelled, detached, timed out) are dropped silently.
                 let Some(p) = self.take_pending(hub) else {
                     return;
@@ -1215,6 +1227,14 @@ impl Mux {
     }
 
     fn child_notification(&mut self, method: &str, v: &Value, out: &mut Vec<Out>) {
+        // The child ended an open stream: only the cancellation, under the client's own id.
+        if method == "notifications/cancelled" {
+            let hub = v.pointer("/params/requestId").and_then(Value::as_u64);
+            if let Some(s) = hub.and_then(|h| self.streams.remove(&h)) {
+                push_client(out, s.client, cancelled(&s.orig_id));
+                return;
+            }
+        }
         // Stream traffic is routed by its subscription id or dropped, never broadcast.
         let sid = v
             .pointer("/params/_meta")
@@ -1268,6 +1288,8 @@ impl Mux {
     /// reaches its client if that client asked for the type.
     fn stream_notification(&mut self, hub: u64, method: &str, v: &Value, out: &mut Vec<Out>) {
         if method == ACKNOWLEDGED {
+            // An ack past the deadline but before the `tick` that declares it still opens the
+            // stream: the client was never told it timed out, as with any reply, and it can cancel.
             if !matches!(self.pending.get(&hub), Some(p) if matches!(p.role, Role::Listen(_))) {
                 return;
             }
