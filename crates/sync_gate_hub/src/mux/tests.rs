@@ -1722,18 +1722,20 @@ fn stateless_with(discover: Value, now: Instant) -> Mux {
     m
 }
 
+// A legacy client gets no subscribe from the hub; a modern one is served by `subscriptions/listen`,
+// so it sees what the child offers.
 #[test]
-fn advertised_capabilities_drop_what_the_hub_refuses() {
+fn only_legacy_clients_lose_the_subscription_capabilities() {
     let now = Instant::now();
-    let d = json!({"supportedVersions":["2026-07-28"],"capabilities":{
-        "tools":{"listChanged":true},"prompts":{"listChanged":true,"x":1},
-        "resources":{"subscribe":true,"listChanged":true,"y":2},"logging":{}}});
+    let caps = json!({"tools":{"listChanged":true},"prompts":{"listChanged":true,"x":1},
+        "resources":{"subscribe":true,"listChanged":true,"y":2},"logging":{}});
+    let d = json!({"supportedVersions":["2026-07-28"],"capabilities":caps});
     let mut m = stateless_with(d, now);
     let want = json!({"tools":{},"prompts":{"x":1},"resources":{"y":2},"logging":{}});
     let out = m.client_line(1, INIT, now);
     assert_eq!(to_client(&out, 1)[0]["result"]["capabilities"], want);
     let out = m.client_line(1, &modern_line(2, "server/discover", json!({})), now);
-    assert_eq!(to_client(&out, 1)[0]["result"]["capabilities"], want);
+    assert_eq!(to_client(&out, 1)[0]["result"]["capabilities"], caps);
     // keys that do not exist are not invented
     let d = json!({"supportedVersions":["2026-07-28"],"capabilities":{"tools":{}}});
     let mut m = stateless_with(d, now);
@@ -2187,55 +2189,306 @@ fn a_modern_request_without_client_capabilities_is_invalid_params() {
     assert_eq!(m.in_flight(), 0);
 }
 
-// MCP 2026-07-28 basic/patterns/subscriptions, "Acknowledgment": the server MUST send
-// `notifications/subscriptions/acknowledged` first, carrying the subscription id (the listen
-// request's id) in `_meta`; types it does not support are omitted. The hub opens no stream on
-// the child, so it honors none: an empty filter, nothing sent to the child, then a completion
-// result that ends the subscription at once. Cancellation (basic/patterns/cancellation)
-// requires a notifications/cancelled referencing the listen request id.
-#[test]
-fn subscriptions_listen_is_acknowledged_with_no_notification_types() {
-    let now = Instant::now();
-    let mut m = stateless_two(now);
-    let mut line: Value =
-        serde_json::from_str(&modern_line(11, "subscriptions/listen", json!({}))).unwrap();
-    line["params"]["notifications"] =
-        json!({"toolsListChanged":true,"resourceSubscriptions":["file:///a"]});
-    let out = m.client_line(1, &line.to_string(), now);
-    assert!(to_child(&out).is_empty());
-    let sent = to_client(&out, 1);
-    assert_eq!(
-        sent.len(),
-        3,
-        "the acknowledgment, completion, then cancellation"
-    );
-    assert_eq!(
-        sent[0],
-        json!({"jsonrpc":"2.0","method":"notifications/subscriptions/acknowledged",
-            "params":{"_meta":{"io.modelcontextprotocol/subscriptionId":11},"notifications":{}}})
-    );
-    // "Graceful Closure": a server ending a subscription on its own SHOULD answer the listen
-    // request with a completion result carrying the subscription id; nothing stays open.
-    assert_eq!(
-        sent[1],
-        json!({"jsonrpc":"2.0","id":11,"result":{"resultType":"complete",
-            "_meta":{"io.modelcontextprotocol/subscriptionId":11}}})
-    );
-    assert_eq!(
-        sent[2],
-        json!({"jsonrpc":"2.0","method":"notifications/cancelled","params":{"requestId":11}})
-    );
-    assert_eq!(m.in_flight(), 0);
-    assert!(!m.holds_subscriptions(1));
-    // the child's list_changed still does not reach it
-    let out = feed(
-        &mut m,
-        json!({"jsonrpc":"2.0","method":"notifications/tools/list_changed"}),
-        now,
-    );
-    assert!(to_client(&out, 1).is_empty());
+// ---- subscriptions/listen on a stateless child (MCP 2026-07-28 basic/patterns/subscriptions) ----
+
+const SID: &str = "io.modelcontextprotocol/subscriptionId";
+const ACK: &str = "notifications/subscriptions/acknowledged";
+const TOOLS_CHANGED: &str = "notifications/tools/list_changed";
+
+fn listen(m: &mut Mux, c: ClientId, rid: Value, filter: Value, now: Instant) -> Vec<Out> {
+    let meta = json!({MODERN_META: "2026-07-28", "io.modelcontextprotocol/clientCapabilities": {}});
+    let line = json!({"jsonrpc":"2.0","id":rid,"method":"subscriptions/listen",
+        "params":{"_meta":meta,"notifications":filter}});
+    m.client_line(c, &line.to_string(), now)
+}
+/// A notification on the stream `sid`, with `extra` merged into its params.
+fn on_stream(method: &str, sid: Value, extra: Value) -> Value {
+    let mut params = json!({"_meta":{SID: sid}});
+    if let Some(o) = extra.as_object() {
+        for (k, v) in o {
+            params[k] = v.clone();
+        }
+    }
+    json!({"jsonrpc":"2.0","method":method,"params":params})
+}
+fn ack(m: &mut Mux, hub: &Value, filter: Value, now: Instant) -> Vec<Out> {
+    let note = on_stream(ACK, hub.clone(), json!({"notifications": filter}));
+    feed(m, note, now)
+}
+/// Opens a listen and lets the child acknowledge it; returns the hub's id for it.
+fn open(m: &mut Mux, c: ClientId, rid: Value, filter: Value, now: Instant) -> Value {
+    let out = listen(m, c, rid, filter.clone(), now);
+    let hub = to_child(&out)[0]["id"].clone();
+    ack(m, &hub, filter, now);
+    hub
+}
+fn cancelled(rid: Value) -> Value {
+    json!({"jsonrpc":"2.0","method":"notifications/cancelled","params":{"requestId":rid}})
 }
 
+#[test]
+fn a_listen_reaches_the_child_and_its_stream_only_its_client() {
+    let now = Instant::now();
+    let mut m = stateless_two(now);
+    let filter = json!({"toolsListChanged":true});
+    let line = json!({"jsonrpc":"2.0","id":11,"method":"subscriptions/listen","params":{
+        "_meta":{MODERN_META:"2026-07-28","io.modelcontextprotocol/clientCapabilities":{},
+            "io.modelcontextprotocol/logLevel":"debug"},
+        "notifications":filter}});
+    let out = m.client_line(1, &line.to_string(), now);
+    let sent = to_child(&out);
+    assert_eq!(sent.len(), 1);
+    assert_eq!(sent[0]["method"], "subscriptions/listen");
+    assert_ne!(sent[0]["id"], 11);
+    assert_eq!(sent[0]["params"]["notifications"], filter);
+    assert!(
+        sent[0]["params"]["_meta"]
+            .get("io.modelcontextprotocol/logLevel")
+            .is_none()
+    );
+    assert!(!any_client(&out), "nothing until the child acknowledges");
+    assert_eq!(m.in_flight(), 1);
+    let out = ack(&mut m, &sent[0]["id"], filter.clone(), now);
+    assert_eq!(
+        to_client(&out, 1),
+        vec![on_stream(ACK, json!(11), json!({"notifications": filter}))]
+    );
+    assert!(to_client(&out, 2).is_empty());
+    assert_eq!(m.in_flight(), 0, "an open stream is no request in flight");
+    assert_eq!(m.listening(), 1);
+    assert_eq!(m.listens(1), 1);
+}
+
+#[test]
+fn two_clients_with_the_same_listen_id_get_only_their_own_stream() {
+    let now = Instant::now();
+    let mut m = stateless_two(now);
+    m.client_attached(3);
+    m.client_line(3, INIT, now);
+    let f = json!({"toolsListChanged":true});
+    let h1 = open(&mut m, 1, json!(11), f.clone(), now);
+    let h2 = open(&mut m, 2, json!(11), f, now);
+    assert_ne!(h1, h2);
+    let out = feed(&mut m, on_stream(TOOLS_CHANGED, h1, json!({})), now);
+    assert_eq!(
+        to_client(&out, 1),
+        vec![on_stream(TOOLS_CHANGED, json!(11), json!({}))]
+    );
+    assert!(to_client(&out, 2).is_empty());
+    assert!(
+        to_client(&out, 3).is_empty(),
+        "no broadcast to legacy clients"
+    );
+}
+
+// "Opening a Stream": the server MUST NOT send notification types the client did not request.
+#[test]
+fn the_hub_applies_the_filter_the_client_asked_for() {
+    let now = Instant::now();
+    let mut m = stateless_two(now);
+    let f = json!({"toolsListChanged":true,"resourceSubscriptions":["file:///a"]});
+    let h = open(&mut m, 1, json!(11), f, now);
+    let updated = "notifications/resources/updated";
+    let mut got = vec![];
+    for (method, extra) in [
+        ("notifications/prompts/list_changed", json!({})),
+        (updated, json!({"uri":"file:///b"})),
+        (updated, json!({"uri":"file:///a"})),
+        (TOOLS_CHANGED, json!({})),
+    ] {
+        got.extend(to_client(
+            &feed(&mut m, on_stream(method, h.clone(), extra), now),
+            1,
+        ));
+    }
+    assert_eq!(
+        got,
+        vec![
+            on_stream(updated, json!(11), json!({"uri":"file:///a"})),
+            on_stream(TOOLS_CHANGED, json!(11), json!({})),
+        ]
+    );
+}
+
+#[test]
+fn a_text_listen_id_comes_back_as_text() {
+    let now = Instant::now();
+    let mut m = stateless_two(now);
+    let f = json!({"toolsListChanged":true});
+    let out = listen(&mut m, 1, json!("s1"), f.clone(), now);
+    let h = to_child(&out)[0]["id"].clone();
+    let out = ack(&mut m, &h, f, now);
+    assert_eq!(to_client(&out, 1)[0]["params"]["_meta"][SID], "s1");
+    let out = feed(&mut m, on_stream(TOOLS_CHANGED, h, json!({})), now);
+    assert_eq!(to_client(&out, 1)[0]["params"]["_meta"][SID], "s1");
+}
+
+// "Acknowledgment" comes first: anything on the stream before it is dropped.
+#[test]
+fn a_stream_notification_before_the_ack_is_dropped() {
+    let now = Instant::now();
+    let mut m = stateless_two(now);
+    m.client_line(2, INIT, now);
+    let f = json!({"toolsListChanged":true});
+    let out = listen(&mut m, 1, json!(11), f.clone(), now);
+    let h = to_child(&out)[0]["id"].clone();
+    let out = feed(&mut m, on_stream(TOOLS_CHANGED, h.clone(), json!({})), now);
+    assert!(!any_client(&out));
+    let out = ack(&mut m, &h, f, now);
+    assert_eq!(to_client(&out, 1).len(), 1);
+}
+
+#[test]
+fn a_listen_without_ack_times_out_cancels_and_frees_its_slot() {
+    let now = Instant::now();
+    let mut m = stateless_two(now);
+    let out = listen(&mut m, 1, json!(11), json!({"toolsListChanged":true}), now);
+    let h = to_child(&out)[0]["id"].clone();
+    assert_eq!(m.listens(1), 1);
+    let out = m.tick(now + T);
+    let r = to_client(&out, 1);
+    assert_eq!(r.len(), 1);
+    assert_eq!(r[0]["id"], 11);
+    assert_eq!(r[0]["error"]["code"], -32001);
+    let c = to_child(&out);
+    assert_eq!(c[0]["method"], "notifications/cancelled");
+    assert_eq!(c[0]["params"]["requestId"], h);
+    assert_eq!(m.listens(1), 0);
+}
+
+// Cancellation: a client ends its stream with notifications/cancelled; nobody answers it.
+#[test]
+fn a_client_cancelling_its_stream_cancels_it_on_the_child() {
+    let now = Instant::now();
+    let mut m = stateless_two(now);
+    let f = json!({"toolsListChanged":true});
+    let h = open(&mut m, 1, json!(11), f.clone(), now);
+    let out = cancel(&mut m, 1, 11, now);
+    let c = to_child(&out);
+    assert_eq!(c.len(), 1);
+    assert_eq!(c[0]["method"], "notifications/cancelled");
+    assert_eq!(c[0]["params"]["requestId"], h);
+    assert!(!any_client(&out));
+    assert_eq!(m.listening(), 0);
+    let out = feed(&mut m, on_stream(TOOLS_CHANGED, h, json!({})), now);
+    assert!(!any_client(&out), "a late notification reaches nobody");
+    // the same while it is still opening
+    let out = listen(&mut m, 1, json!(12), f.clone(), now);
+    let h = to_child(&out)[0]["id"].clone();
+    let out = cancel(&mut m, 1, 12, now);
+    assert_eq!(to_child(&out)[0]["params"]["requestId"], h);
+    assert!(!any_client(&out));
+    let out = ack(&mut m, &h, f, now);
+    assert!(!any_client(&out), "a late acknowledgment reaches nobody");
+    assert_eq!(m.listening(), 0);
+    assert_eq!(m.listens(1), 0);
+}
+
+#[test]
+fn detaching_cancels_every_listen_of_the_client() {
+    let now = Instant::now();
+    let mut m = stateless_two(now);
+    let f = json!({"toolsListChanged":true});
+    let active = open(&mut m, 1, json!(11), f.clone(), now);
+    let opening = to_child(&listen(&mut m, 1, json!(12), f, now))[0]["id"].clone();
+    let out = m.client_detached(1);
+    let mut ids: Vec<Value> = to_child(&out)
+        .iter()
+        .filter(|v| v["method"] == "notifications/cancelled")
+        .map(|v| v["params"]["requestId"].clone())
+        .collect();
+    ids.sort_by_key(|v| v.as_u64());
+    let mut want = vec![active, opening];
+    want.sort_by_key(|v| v.as_u64());
+    assert_eq!(ids, want);
+    assert_eq!(m.listening(), 0);
+    assert_eq!(m.in_flight(), 0);
+}
+
+#[test]
+fn a_child_error_to_an_opening_listen_reaches_its_client() {
+    let now = Instant::now();
+    let mut m = stateless_two(now);
+    let out = listen(&mut m, 1, json!(11), json!({"toolsListChanged":true}), now);
+    let h = to_child(&out)[0]["id"].clone();
+    let err = json!({"code":-32602,"message":"bad filter"});
+    let out = feed(&mut m, json!({"jsonrpc":"2.0","id":h,"error":err}), now);
+    assert_eq!(
+        to_client(&out, 1),
+        vec![json!({"jsonrpc":"2.0","id":11,"error":err})]
+    );
+    assert_eq!(m.listens(1), 0);
+}
+
+// A stream that ends because the transport went away gets no fabricated completion: only the
+// cancellation the spec requires of the side that tears the stream down.
+#[test]
+fn a_child_exit_ends_open_streams_with_a_cancel_only() {
+    let now = Instant::now();
+    let mut m = stateless_two(now);
+    let f = json!({"toolsListChanged":true});
+    open(&mut m, 1, json!(11), f.clone(), now);
+    listen(&mut m, 1, json!(12), f, now);
+    let out = m.child_exited();
+    let r = to_client(&out, 1);
+    assert_eq!(r.len(), 2);
+    assert!(r.contains(&json!({"jsonrpc":"2.0","id":12,
+        "error":{"code":-32000,"message":"mcp server restarted"}})));
+    assert!(r.contains(&cancelled(json!(11))));
+    assert!(r.iter().all(|v| v.get("result").is_none()));
+    assert_eq!(m.listening(), 0);
+    assert_eq!(m.in_flight(), 0);
+}
+
+#[test]
+fn an_active_stream_never_expires() {
+    let now = Instant::now();
+    let mut m = stateless_two(now);
+    open(&mut m, 1, json!(11), json!({"toolsListChanged":true}), now);
+    let out = m.tick(now + 10 * T);
+    assert!(!any_client(&out));
+    assert!(to_child(&out).is_empty());
+    assert_eq!(m.in_flight(), 0);
+    assert_eq!(m.listening(), 1);
+}
+
+#[test]
+fn listens_are_capped_per_client() {
+    let now = Instant::now();
+    let mut m = stateless_two(now);
+    let f = json!({"toolsListChanged":true});
+    for i in 0..MAX_LISTENS_PER_CLIENT {
+        let out = listen(&mut m, 1, json!(i), f.clone(), now);
+        if i % 2 == 0 {
+            ack(&mut m, &to_child(&out)[0]["id"], f.clone(), now);
+        }
+    }
+    assert_eq!(m.listens(1), MAX_LISTENS_PER_CLIENT);
+    let out = listen(&mut m, 1, json!(99), f.clone(), now);
+    assert!(to_child(&out).is_empty());
+    assert!(is_too_many(&out, 1, "too many subscriptions"));
+    assert_eq!(to_client(&out, 1)[0]["id"], 99);
+    let out = listen(&mut m, 2, json!(1), f.clone(), now);
+    assert_eq!(to_child(&out).len(), 1, "another client still opens one");
+    cancel(&mut m, 1, 0, now);
+    let out = listen(&mut m, 1, json!(99), f, now);
+    assert_eq!(to_child(&out).len(), 1, "closing one frees its slot");
+}
+
+#[test]
+fn a_notification_with_an_unknown_subscription_id_reaches_nobody() {
+    let now = Instant::now();
+    let mut m = stateless_two(now);
+    m.client_line(2, INIT, now);
+    open(&mut m, 1, json!(11), json!({"toolsListChanged":true}), now);
+    for sid in [json!(999), json!("x")] {
+        let out = feed(&mut m, on_stream(TOOLS_CHANGED, sid, json!({})), now);
+        assert!(!any_client(&out));
+    }
+}
+
+// A legacy child has no listen: the hub acknowledges no type and ends the stream itself, with the
+// cancellation the side that tears a stream down owes (basic/patterns/cancellation).
 #[test]
 fn a_modern_listen_on_a_legacy_child_is_closed_by_the_hub() {
     let now = Instant::now();
@@ -2260,9 +2513,9 @@ fn a_modern_listen_on_a_legacy_child_is_closed_by_the_hub() {
 }
 
 #[test]
-fn a_text_listen_id_comes_back_as_text_in_all_three_messages() {
+fn a_text_listen_id_comes_back_as_text_when_the_hub_closes_it() {
     let now = Instant::now();
-    let mut m = stateless_two(now);
+    let mut m = two_ready(now);
     let line = json!({"jsonrpc":"2.0","id":"s1","method":"subscriptions/listen",
         "params":{"_meta":{MODERN_META:"2026-07-28","io.modelcontextprotocol/clientCapabilities":{}},
             "notifications":{"toolsListChanged":true}}});

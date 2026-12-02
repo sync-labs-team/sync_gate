@@ -14,6 +14,11 @@
 //! Resource subscriptions are tracked per uri: `Pending` while the first
 //! `resources/subscribe` is in flight to the child (later subscribers wait for
 //! its outcome), then `Active` with the set of subscribed clients.
+//!
+//! On a stateless child each modern `subscriptions/listen` becomes one listen on the child under a
+//! hub id: `Role::Listen` in `pending` (with the request deadline) until the child acknowledges
+//! it, then a `Stream` with no deadline. Its notifications go only to the client that opened it,
+//! with the client's own subscription id, and only for the types that client asked for.
 
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
@@ -48,6 +53,8 @@ pub const MAX_QUEUED_BYTES_PER_CLIENT: usize = 8 * 1024 * 1024;
 pub const MAX_SUBSCRIPTIONS_PER_CLIENT: usize = 1024;
 /// Requests one client may have queued before the child is ready.
 pub const MAX_QUEUED_PER_CLIENT: usize = 256;
+/// Listens one client may hold open on a stateless child (opening or acknowledged).
+pub const MAX_LISTENS_PER_CLIENT: usize = 16;
 const NOTED_METHODS_CAP: usize = 64;
 const METHOD_NOTE_MAX: usize = 128;
 const MODERN_VERSION: &str = "2026-07-28";
@@ -62,6 +69,7 @@ const META_VERSION: &str = "io.modelcontextprotocol/protocolVersion";
 const META_INFO: &str = "io.modelcontextprotocol/clientInfo";
 const META_CAPS: &str = "io.modelcontextprotocol/clientCapabilities";
 const META_SUBSCRIPTION: &str = "io.modelcontextprotocol/subscriptionId";
+const ACKNOWLEDGED: &str = "notifications/subscriptions/acknowledged";
 
 #[derive(Debug, Clone, Copy)]
 enum Phase {
@@ -106,6 +114,15 @@ enum Role {
     Subscribe(String),
     /// Hub-originated re-subscribe after a child restart.
     Resub(String),
+    /// `subscriptions/listen` waiting for the child's acknowledgment, with the client's filter.
+    Listen(Value),
+}
+
+/// A listen the child acknowledged: open until one side ends it, with no deadline.
+struct Stream {
+    client: ClientId,
+    orig_id: Value,
+    filter: Value,
 }
 
 struct Pending {
@@ -142,6 +159,8 @@ pub struct Mux {
     pending: BTreeMap<u64, Pending>,
     tokens: HashMap<String, u64>,
     subs: HashMap<String, Sub>,
+    /// Acknowledged listens, by hub id.
+    streams: BTreeMap<u64, Stream>,
     noted: HashSet<String>,
 }
 
@@ -159,6 +178,7 @@ impl Mux {
             pending: BTreeMap::new(),
             tokens: HashMap::new(),
             subs: HashMap::new(),
+            streams: BTreeMap::new(),
             noted: HashSet::new(),
         }
     }
@@ -187,6 +207,19 @@ impl Mux {
     }
     pub fn in_flight(&self) -> usize {
         self.pending.len()
+    }
+    /// Listens the client holds here, opening or acknowledged.
+    pub fn listens(&self, c: ClientId) -> usize {
+        let opening = self
+            .pending
+            .values()
+            .filter(|p| p.client == Some(c) && matches!(p.role, Role::Listen(_)))
+            .count();
+        opening + self.streams.values().filter(|s| s.client == c).count()
+    }
+    /// Acknowledged listen streams, every client.
+    pub fn listening(&self) -> usize {
+        self.streams.len()
     }
     /// True when the child serves requests (initialized, or stateless).
     pub fn ready(&self) -> bool {
@@ -233,7 +266,7 @@ impl Mux {
         for (_, p) in std::mem::take(&mut self.pending) {
             let who = p.client.map(|c| (c, p.orig_id.clone()));
             match p.role {
-                Role::Plain => {
+                Role::Plain | Role::Listen(_) => {
                     if let Some((c, id)) = who {
                         push_client(
                             &mut out,
@@ -248,6 +281,10 @@ impl Mux {
                 // Active uris stay and are restored by the next child.
                 Role::Resub(_) => {}
             }
+        }
+        // The stream is torn down: a cancellation, no fabricated completion (the client reopens).
+        for (_, s) in std::mem::take(&mut self.streams) {
+            push_client(&mut out, s.client, cancelled(&s.orig_id));
         }
         self.tokens.clear();
         self.init_result = None;
@@ -273,15 +310,16 @@ impl Mux {
     fn set_stateless(&mut self, discover: Value, now: Instant, out: &mut Vec<Out>) {
         self.reset_subscriptions();
         let mut discover = discover;
-        // Advertise only what the hub serves: one modern version, no subscriptions, and no
-        // list_changed for modern clients (legacy clients that sent `initialize` still get it).
+        // Advertise only what the hub serves: one modern version; modern clients keep the child's
+        // subscribe and list_changed (served by `subscriptions/listen`), legacy clients get neither.
         if let Some(o) = discover.as_object_mut() {
             o.insert("supportedVersions".into(), json!([MODERN_VERSION]));
         }
-        if let Some(caps) = discover
-            .get_mut("capabilities")
-            .and_then(Value::as_object_mut)
-        {
+        let mut legacy_caps = discover
+            .get("capabilities")
+            .cloned()
+            .unwrap_or_else(|| json!({}));
+        if let Some(caps) = legacy_caps.as_object_mut() {
             for (cap, key) in [
                 ("resources", "subscribe"),
                 ("resources", "listChanged"),
@@ -295,7 +333,7 @@ impl Mux {
         }
         let mut init = json!({
             "protocolVersion": LEGACY_VERSION,
-            "capabilities": discover.get("capabilities").cloned().unwrap_or_else(|| json!({})),
+            "capabilities": legacy_caps,
             "serverInfo": discover.pointer("/_meta/io.modelcontextprotocol~1serverInfo").cloned()
                 .unwrap_or_else(|| json!({"name": self.server, "version": "unknown"})),
         });
@@ -451,7 +489,7 @@ impl Mux {
             };
             let who = p.client.map(|c| (c, p.orig_id.clone()));
             match p.role {
-                Role::Plain => {
+                Role::Plain | Role::Listen(_) => {
                     if let Some((c, rid)) = who {
                         push_client(
                             &mut out,
@@ -499,6 +537,18 @@ impl Mux {
         for hub in mine {
             let params = json!({"requestId": hub, "reason": "client detached"});
             out.extend(self.abandon(hub, params));
+        }
+        let streams: Vec<u64> = self
+            .streams
+            .iter()
+            .filter(|(_, s)| s.client == id)
+            .map(|(h, _)| *h)
+            .collect();
+        for hub in streams {
+            self.streams.remove(&hub);
+            out.push(cancel_to_child(
+                &json!({"requestId": hub, "reason": "client detached"}),
+            ));
         }
         let emptied: Vec<String> = self
             .subs
@@ -790,6 +840,25 @@ impl Mux {
             ("server/discover", _) => {
                 push_client(out, c, error_response(&rid, -32601, "method not found"))
             }
+            // One listen on the child per listen of a client; the stream goes to that client only.
+            ("subscriptions/listen", _) if stateless && modern => {
+                if self.listens(c) >= MAX_LISTENS_PER_CLIENT {
+                    push_client(
+                        out,
+                        c,
+                        error_response(&rid, -32000, "too many subscriptions"),
+                    );
+                } else if over {
+                    too_many(out);
+                } else {
+                    let filter = v
+                        .pointer("/params/notifications")
+                        .cloned()
+                        .unwrap_or_else(|| json!({}));
+                    self.forward(c, rid, v, deadline, Role::Listen(filter), false, out);
+                }
+            }
+            // A legacy child has no listen: the hub acknowledges no type and ends the stream itself.
             ("subscriptions/listen", _) if modern => close_listen(out, c, &rid),
             // A legacy client on a stateless child: it was offered no subscribe, so none is served.
             ("resources/subscribe" | "resources/unsubscribe" | "subscriptions/listen", _)
@@ -946,6 +1015,19 @@ impl Mux {
                 out.extend(self.abandon(hub, params));
             }
             None => {
+                // An acknowledged listen: cancelled on the child, nothing back to the client.
+                let stream = self
+                    .streams
+                    .iter()
+                    .find(|(_, s)| s.client == c && s.orig_id == *target)
+                    .map(|(h, _)| *h);
+                if let Some(hub) = stream {
+                    self.streams.remove(&hub);
+                    let mut params = v["params"].clone();
+                    params["requestId"] = json!(hub);
+                    out.push(cancel_to_child(&params));
+                    return;
+                }
                 // A waiter's own subscribe: no reply, and it does not become active.
                 let waiting = self.subs.values_mut().find_map(|s| match s {
                     Sub::Pending { waiters, .. } => waiters
@@ -1037,7 +1119,8 @@ impl Mux {
                     return;
                 };
                 match p.role {
-                    Role::Plain => {
+                    // A listen answered before its acknowledgment is an ordinary reply.
+                    Role::Plain | Role::Listen(_) => {
                         if let Some(c) = p.client {
                             let needs_input = v
                                 .pointer("/result/resultType")
@@ -1132,6 +1215,16 @@ impl Mux {
     }
 
     fn child_notification(&mut self, method: &str, v: &Value, out: &mut Vec<Out>) {
+        // Stream traffic is routed by its subscription id or dropped, never broadcast.
+        let sid = v
+            .pointer("/params/_meta")
+            .and_then(|m| m.get(META_SUBSCRIPTION));
+        if let Some(sid) = sid {
+            if let Some(hub) = sid.as_u64() {
+                self.stream_notification(hub, method, v, out);
+            }
+            return;
+        }
         if method == "notifications/progress" {
             let hub = v
                 .pointer("/params/progressToken")
@@ -1168,6 +1261,35 @@ impl Mux {
                     self.server
                 )));
             }
+        }
+    }
+
+    /// A notification on the child's stream `hub`: the acknowledgment opens it, anything else
+    /// reaches its client if that client asked for the type.
+    fn stream_notification(&mut self, hub: u64, method: &str, v: &Value, out: &mut Vec<Out>) {
+        if method == ACKNOWLEDGED {
+            if !matches!(self.pending.get(&hub), Some(p) if matches!(p.role, Role::Listen(_))) {
+                return;
+            }
+            let Some(p) = self.take_pending(hub) else {
+                return;
+            };
+            let (Some(client), Role::Listen(filter)) = (p.client, p.role) else {
+                return;
+            };
+            let stream = Stream {
+                client,
+                orig_id: p.orig_id,
+                filter,
+            };
+            push_stream(out, &stream, v);
+            self.streams.insert(hub, stream);
+            return;
+        }
+        if let Some(s) = self.streams.get(&hub)
+            && requested(&s.filter, method, v)
+        {
+            push_stream(out, s, v);
         }
     }
 
@@ -1256,6 +1378,35 @@ fn hub_info() -> Value {
     json!({"name": "sync_gate_hub", "version": env!("CARGO_PKG_VERSION")})
 }
 
+/// Whether the listen `filter` asked for this notification ("Opening a Stream": the server MUST
+/// NOT send types the client did not request).
+fn requested(filter: &Value, method: &str, v: &Value) -> bool {
+    let on = |k: &str| filter.get(k).and_then(Value::as_bool) == Some(true);
+    match method {
+        "notifications/tools/list_changed" => on("toolsListChanged"),
+        "notifications/prompts/list_changed" => on("promptsListChanged"),
+        "notifications/resources/list_changed" => on("resourcesListChanged"),
+        "notifications/resources/updated" => v.pointer("/params/uri").is_some_and(|uri| {
+            filter
+                .get("resourceSubscriptions")
+                .and_then(Value::as_array)
+                .is_some_and(|uris| uris.contains(uri))
+        }),
+        _ => false,
+    }
+}
+
+/// Sends a stream notification to its client under the client's own subscription id.
+fn push_stream(out: &mut Vec<Out>, s: &Stream, v: &Value) {
+    let mut msg = v.clone();
+    msg["params"]["_meta"][META_SUBSCRIPTION] = s.orig_id.clone();
+    push_client_raw(out, s.client, &msg);
+}
+
+fn cancelled(rid: &Value) -> Value {
+    json!({"jsonrpc":"2.0","method":"notifications/cancelled","params":{"requestId":rid}})
+}
+
 fn close_listen(out: &mut Vec<Out>, c: ClientId, rid: &Value) {
     let meta = json!({META_SUBSCRIPTION: rid});
     let params = json!({"_meta": meta.clone(), "notifications": {}});
@@ -1270,11 +1421,7 @@ fn close_listen(out: &mut Vec<Out>, c: ClientId, rid: &Value) {
         result_response(rid, json!({"resultType":"complete","_meta":meta})),
     );
     // Cancellation (basic/patterns/cancellation) requires notification when the server closes a listen.
-    push_client(
-        out,
-        c,
-        json!({"jsonrpc":"2.0","method":"notifications/cancelled","params":{"requestId":rid}}),
-    );
+    push_client(out, c, cancelled(rid));
 }
 
 fn cancel_to_child(params: &Value) -> Out {
