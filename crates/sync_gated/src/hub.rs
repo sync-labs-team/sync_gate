@@ -60,8 +60,8 @@ use sync_gate_core::{
     error_response,
 };
 use sync_gate_hub::{
-    ClientId, MAX_MESSAGE_BYTES, MAX_QUEUED_BYTES_PER_CLIENT, MAX_QUEUED_PER_CLIENT, Mux, Out,
-    PoolAction, PoolStats, decide, pick_instance, wants_to_grow,
+    ClientId, MAX_LISTENS_PER_CLIENT, MAX_MESSAGE_BYTES, MAX_QUEUED_BYTES_PER_CLIENT,
+    MAX_QUEUED_PER_CLIENT, Mux, Out, PoolAction, PoolStats, decide, pick_instance, wants_to_grow,
 };
 
 /// Messages a client's outgoing queue holds; one more and the client is disconnected.
@@ -317,6 +317,8 @@ struct Waiting {
     rid: Value,
     /// `resources/subscribe` or `resources/unsubscribe`: see `target`.
     sub: bool,
+    /// `subscriptions/listen`: the cap is checked again when it leaves the queue.
+    listen: bool,
     line: String,
     since: Instant,
     deadline: Instant,
@@ -1686,6 +1688,12 @@ impl Inner {
             return self.to_unit(server, g, 0, c, line, now);
         };
         match classify(&v) {
+            Kind::Request { id: rid, method }
+                if method == "subscriptions/listen" && listens_full(g, c) =>
+            {
+                let e = error_response(&rid, -32000, "too many subscriptions").to_string();
+                self.dispatch(server, g, 0, vec![Out::ToClient(c, e)], now);
+            }
             Kind::Request { id: rid, method } if method != "initialize" => {
                 let sub = matches!(
                     method.as_str(),
@@ -1693,7 +1701,10 @@ impl Inner {
                 );
                 match target(g, c, max_in_flight, sub) {
                     Some(i) => self.to_unit(server, g, i, c, line, now),
-                    None => self.enqueue(server, g, c, (rid, sub), line, now),
+                    None => {
+                        let listen = method == "subscriptions/listen";
+                        self.enqueue(server, g, c, (rid, sub, listen), line, now)
+                    }
                 }
             }
             Kind::Notification { method } if method == "notifications/cancelled" => {
@@ -1747,7 +1758,7 @@ impl Inner {
         server: &str,
         g: &mut Inst,
         c: ClientId,
-        (rid, sub): (Value, bool),
+        (rid, sub, listen): (Value, bool, bool),
         line: &str,
         now: Instant,
     ) {
@@ -1764,6 +1775,7 @@ impl Inner {
             client: c,
             rid,
             sub,
+            listen,
             line: line.to_string(),
             since: now,
             deadline: now + self.request_timeout(server),
@@ -1792,7 +1804,13 @@ impl Inner {
         while i < g.queue.len() {
             match target(g, g.queue[i].client, max_in_flight, g.queue[i].sub) {
                 Some(u) => {
-                    if let Some(w) = g.queue.remove(i) {
+                    let Some(w) = g.queue.remove(i) else { break };
+                    // Listens that waited here were not counted: check the cap again.
+                    if w.listen && listens_full(g, w.client) {
+                        let e = error_response(&w.rid, -32000, "too many subscriptions");
+                        let e = vec![Out::ToClient(w.client, e.to_string())];
+                        self.dispatch(server, g, 0, e, now);
+                    } else {
                         self.to_unit_until(server, g, u, (w.client, &w.line), now, w.deadline);
                     }
                 }
@@ -1813,7 +1831,8 @@ impl Inner {
             }
         }
         for u in &mut g.units {
-            if u.mux.in_flight() > 0 {
+            // An open stream keeps its unit busy: shrinking would drop it without a cancel.
+            if u.mux.in_flight() > 0 || u.mux.listening() > 0 {
                 u.quiet_since = None;
             } else if u.quiet_since.is_none() {
                 u.quiet_since = Some(now);
@@ -2013,6 +2032,11 @@ fn unit_of(g: &Inst, generation: u64) -> Option<usize> {
     g.units
         .iter()
         .position(|u| matches!(&u.child, Child::Running(r) if r.generation == generation))
+}
+
+/// The per-session listen cap counts every unit: each mux sees only its own listens.
+fn listens_full(g: &Inst, c: ClientId) -> bool {
+    g.units.iter().map(|u| u.mux.listens(c)).sum::<usize>() >= MAX_LISTENS_PER_CLIENT
 }
 
 /// Where a request of client `c` goes now; `None`: it waits in the hub queue. `sub`: the request
