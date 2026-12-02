@@ -3,8 +3,10 @@
 //! (parent -> child `mcp list`, child -> parent `read_config`) and a stored command (the child's
 //! `run` saves the ticket, this process's `wait` runs it). The
 //! child runs with a token made from this process's own: Administrators disabled, every privilege
-//! but one dropped, integrity Medium. What each side really was is printed (elevation, integrity,
-//! owner of each file); without elevation the cross-owner half does not apply and is said so.
+//! but one dropped, integrity Medium, owner and default DACL those of a normal process. What each
+//! side really was is printed (elevation, integrity, owner of each file); without elevation the
+//! cross-owner half does not apply and is said so. Made from an elevated token, the child's token
+//! still says elevated (TokenElevation); sync_gate reads its user, owner and integrity, not that.
 #![cfg(windows)]
 
 use std::ffi::OsString;
@@ -13,13 +15,15 @@ use std::os::windows::io::AsRawHandle;
 use std::path::{Path, PathBuf};
 use windows_sys::Win32::Foundation::{CloseHandle, HANDLE, LocalFree};
 use windows_sys::Win32::Security::Authorization::{
-    ConvertSidToStringSidW, ConvertStringSidToSidW, GetSecurityInfo, SE_FILE_OBJECT,
+    ConvertSidToStringSidW, ConvertStringSecurityDescriptorToSecurityDescriptorW,
+    ConvertStringSidToSidW, GetSecurityInfo, SDDL_REVISION_1, SE_FILE_OBJECT,
 };
 use windows_sys::Win32::Security::{
-    CreateRestrictedToken, DISABLE_MAX_PRIVILEGE, GetTokenInformation, OWNER_SECURITY_INFORMATION,
-    PSID, SID_AND_ATTRIBUTES, SetTokenInformation, TOKEN_ADJUST_DEFAULT, TOKEN_ASSIGN_PRIMARY,
-    TOKEN_DUPLICATE, TOKEN_ELEVATION, TOKEN_MANDATORY_LABEL, TOKEN_QUERY, TOKEN_USER,
-    TokenElevation, TokenIntegrityLevel, TokenUser,
+    CreateRestrictedToken, DISABLE_MAX_PRIVILEGE, GetSecurityDescriptorDacl, GetTokenInformation,
+    OWNER_SECURITY_INFORMATION, PSID, SID_AND_ATTRIBUTES, SetTokenInformation,
+    TOKEN_ADJUST_DEFAULT, TOKEN_ASSIGN_PRIMARY, TOKEN_DEFAULT_DACL, TOKEN_DUPLICATE,
+    TOKEN_ELEVATION, TOKEN_MANDATORY_LABEL, TOKEN_OWNER, TOKEN_QUERY, TOKEN_USER, TokenDefaultDacl,
+    TokenElevation, TokenIntegrityLevel, TokenOwner, TokenUser,
 };
 use windows_sys::Win32::System::Threading::{
     CREATE_NO_WINDOW, CREATE_UNICODE_ENVIRONMENT, CreateProcessAsUserW, GetCurrentProcess,
@@ -139,9 +143,15 @@ fn own_token() -> HANDLE {
     t
 }
 
-/// This process's token with Administrators disabled, privileges dropped and integrity Medium.
+/// This process's token with Administrators disabled, privileges dropped and integrity Medium;
+/// owner this user and default DACL this user and SYSTEM, as a normal process has. Made from an
+/// elevated token it would keep the elevated default DACL (Administrators, SYSTEM): with
+/// Administrators deny-only the child cannot open its own process and dies in DLL init
+/// (0xC0000142). The linked (non-elevated) token is no way out: without SeTcbPrivilege it comes
+/// back at identification level and cannot start a process.
 fn normal_token() -> HANDLE {
     let me = own_token();
+    let user = user_of(me);
     let ba = SID_AND_ATTRIBUTES {
         Sid: sid("S-1-5-32-544"),
         Attributes: 0,
@@ -174,9 +184,63 @@ fn normal_token() -> HANDLE {
             size_of::<TOKEN_MANDATORY_LABEL>() as u32,
         );
         assert_ne!(ok, 0, "{}", std::io::Error::last_os_error());
+        let owner = TOKEN_OWNER { Owner: sid(&user) };
+        let ok = SetTokenInformation(
+            r,
+            TokenOwner,
+            (&raw const owner).cast(),
+            size_of::<TOKEN_OWNER>() as u32,
+        );
+        assert_ne!(ok, 0, "TokenOwner: {}", std::io::Error::last_os_error());
+        let sddl: Vec<u16> = format!("D:(A;;GA;;;{user})(A;;GA;;;SY)")
+            .encode_utf16()
+            .chain([0])
+            .collect();
+        let mut sd = std::ptr::null_mut();
+        let ok = ConvertStringSecurityDescriptorToSecurityDescriptorW(
+            sddl.as_ptr(),
+            SDDL_REVISION_1,
+            &mut sd,
+            std::ptr::null_mut(),
+        );
+        assert_ne!(ok, 0, "{}", std::io::Error::last_os_error());
+        let (mut present, mut dacl, mut defaulted) = (0, std::ptr::null_mut(), 0);
+        assert_ne!(
+            GetSecurityDescriptorDacl(sd, &mut present, &mut dacl, &mut defaulted),
+            0
+        );
+        let dd = TOKEN_DEFAULT_DACL { DefaultDacl: dacl };
+        let ok = SetTokenInformation(
+            r,
+            TokenDefaultDacl,
+            (&raw const dd).cast(),
+            size_of::<TOKEN_DEFAULT_DACL>() as u32,
+        );
+        assert_ne!(
+            ok,
+            0,
+            "TokenDefaultDacl: {}",
+            std::io::Error::last_os_error()
+        );
+        LocalFree(sd);
         CloseHandle(me);
     }
     r
+}
+
+/// Fails unless the child exited with `want`, with what it said. 0xC0000142: it died before
+/// `main`, a fault of the token given, not of sync_gate.
+#[track_caller]
+fn expect_exit(code: u32, want: u32, what: &str, said: &str) {
+    let why = if code == 0xC000_0142 {
+        " (STATUS_DLL_INIT_FAILED: the child never reached main)"
+    } else {
+        ""
+    };
+    assert!(
+        code == want,
+        "{what}: exit 0x{code:x}, want {want}{why}: {said:?}"
+    );
 }
 
 /// Runs `cmd /d /c <line>` with `token` and `env` added (an empty value removes the variable);
@@ -280,6 +344,7 @@ fn files_cross_between_an_elevated_and_a_normal_process_of_this_user() {
     println!(
         "F11 child: elevated={child_elevated} integrity=0x{child_il:x}; mcp list exit={code}: {listed:?}"
     );
+    expect_exit(code, 0, "the child's mcp list", &listed);
     // Child -> parent: a file the child creates, read as a config by the parent.
     let back = d.join("back.toml");
     let (code2, ..) = run_as(
@@ -289,13 +354,13 @@ fn files_cross_between_an_elevated_and_a_normal_process_of_this_user() {
     );
     // SAFETY: made by `normal_token`.
     unsafe { CloseHandle(token) };
+    expect_exit(code2, 0, "the child's echo", "");
     println!(
         "F11 file written by the child (exit {code2}): owner {}",
         owner_of(&back)
     );
     let read = sync_gate_core::read_config(&back);
     println!("F11 parent reads it: {read:?}");
-    assert_eq!(code, 0, "{listed}");
     assert!(listed.contains("docs"), "{listed}");
     assert!(
         read.as_deref().is_ok_and(|t| t.contains("max_wait_secs")),
@@ -317,9 +382,9 @@ fn files_cross_between_an_elevated_and_a_normal_process_of_this_user() {
     };
     assert_eq!(owner_of(&cfg), parent_owner);
     assert_eq!(owner_of(&back), me);
-    assert!(
-        !child_elevated && child_il <= 0x2000,
-        "the child was not a normal process"
+    assert_eq!(
+        child_il, 0x2000,
+        "the child did not run at Medium integrity"
     );
     if !elevated {
         println!(
@@ -441,6 +506,9 @@ fn a_ticket_saved_by_a_normal_process_is_run_by_wait_here() {
     println!(
         "F11 child: elevated={child_elevated} integrity=0x{child_il:x}; run exit={code}: {said:?}"
     );
+    // Before `wait`: without the child's ticket there is nothing to run (the `Stop` guard still
+    // ends the holding job).
+    expect_exit(code, 75, "the child's run", &said);
     let pending: Vec<PathBuf> = std::fs::read_dir(data.join("pending"))
         .map(|r| r.flatten().map(|e| e.path()).collect())
         .unwrap_or_default();
@@ -454,6 +522,7 @@ fn a_ticket_saved_by_a_normal_process_is_run_by_wait_here() {
         .and_then(|r| r.split(|c: char| !c.is_ascii_digit()).next())
         .unwrap_or_default()
         .to_owned();
+    assert!(!id.is_empty(), "no ticket in what the child said: {said:?}");
     let w = cli(&["wait", &id]).output().unwrap();
     println!(
         "F11 parent (elevated={elevated}) wait {id}: {:?} {}",
@@ -462,10 +531,9 @@ fn a_ticket_saved_by_a_normal_process_is_run_by_wait_here() {
     );
     daemon.shutdown();
     assert!(held.success(), "the holding job: {held:?}");
-    assert_eq!(code, 75, "{said}");
-    assert!(
-        !child_elevated && child_il <= 0x2000,
-        "the child was not a normal process"
+    assert_eq!(
+        child_il, 0x2000,
+        "the child did not run at Medium integrity"
     );
     assert_eq!(owners, [user], "{pending:?}");
     assert!(w.status.success(), "{}", String::from_utf8_lossy(&w.stderr));
