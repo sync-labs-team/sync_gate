@@ -84,6 +84,13 @@ fn serve(stateless: bool, first: &str) -> ! {
         let Ok(v) = serde_json::from_str::<Value>(&line) else {
             continue;
         };
+        if stateless && v["method"] == "notifications/cancelled" {
+            append(
+                "SYNC_GATE_TEST_CANCELS",
+                &format!("cancelled {}", v["params"]["requestId"]),
+            );
+            continue;
+        }
         // Notifications and responses get no reply.
         let (Some(id), Some(method)) = (v.get("id"), v["method"].as_str()) else {
             continue;
@@ -105,8 +112,18 @@ fn serve(stateless: bool, first: &str) -> ! {
             }
             "server/discover" if stateless => {
                 json!({"result":{"resultType":"complete","supportedVersions":["2026-07-28"],
-                    "capabilities":{"tools":{}},
+                    "capabilities":{"tools":{"listChanged":true}},
                     "_meta":{"io.modelcontextprotocol/serverInfo":{"name":"fake-stateless","version":"1"}}}})
+            }
+            "subscriptions/listen" if stateless => {
+                let meta = json!({"io.modelcontextprotocol/subscriptionId":id});
+                let ack = json!({"jsonrpc":"2.0","method":"notifications/subscriptions/acknowledged",
+                    "params":{"_meta":meta,"notifications":v["params"]["notifications"]}});
+                let changed = json!({"jsonrpc":"2.0","method":"notifications/tools/list_changed",
+                    "params":{"_meta":meta}});
+                writeln!(out, "{ack}\n{changed}").unwrap();
+                out.flush().unwrap();
+                continue;
             }
             "server/discover" => json!({"error":{"code":-32601,"message":"method not found"}}),
             // Says whether the secret arrived, never what it is.
@@ -203,10 +220,11 @@ impl Sandbox {
                 "[mcp.{name}]\ncommand = {}\n\
                  args = [\"child_entry\", \"--exact\", \"--nocapture\", \"--test-threads=1\"]\n\
                  mode = \"{mode}\"\n{extra}\n[mcp.{name}.env]\nSYNC_GATE_TEST_CHILD = \"{child}\"\n\
-                 SYNC_GATE_TEST_PIDS = {}\nSYNC_GATE_TEST_INITS = {}\n",
+                 SYNC_GATE_TEST_PIDS = {}\nSYNC_GATE_TEST_INITS = {}\nSYNC_GATE_TEST_CANCELS = {}\n",
                 quote(&exe),
                 quote(&dir.join(format!("{name}.pids"))),
                 quote(&dir.join(format!("{name}.inits"))),
+                quote(&dir.join(format!("{name}.cancels"))),
             );
         }
         std::fs::write(dir.join("config.toml"), &toml).unwrap();
@@ -545,11 +563,14 @@ impl Relay {
 
     /// The response with this id; panics if it has not arrived by `by`.
     fn reply_by(&mut self, id: i64, by: Instant) -> Value {
+        self.message_by(by, &format!("reply for id {id}"), |v| {
+            v["id"] == id && v.get("method").is_none()
+        })
+    }
+
+    fn message_by(&mut self, by: Instant, what: &str, matches: impl Fn(&Value) -> bool) -> Value {
         loop {
-            let found = self
-                .seen
-                .iter()
-                .position(|v| v["id"] == id && v.get("method").is_none());
+            let found = self.seen.iter().position(&matches);
             if let Some(i) = found {
                 return self.seen.remove(i);
             }
@@ -558,7 +579,7 @@ impl Relay {
                 .recv_timeout(by.saturating_duration_since(Instant::now()))
             {
                 Ok(v) => self.seen.push(v),
-                Err(_) => panic!("no reply for id {id} in time; stderr: {}", self.stderr()),
+                Err(_) => panic!("no {what} in time; stderr: {}", self.stderr()),
             }
         }
     }
@@ -710,6 +731,43 @@ fn ten_sessions_one_legacy_server_process() {
 fn ten_sessions_one_stateless_server_process() {
     let sb = ten_sessions("mcp-stateless");
     assert_eq!(sb.inits("docs"), 0);
+}
+
+#[test]
+fn a_listen_is_relayed_to_a_shared_stateless_server() {
+    let sb = shared("mcp-stateless");
+    let mut r = sb.relay("docs", &[]);
+    r.send(
+        json!({"jsonrpc":"2.0","id":"s1","method":"subscriptions/listen","params":{
+        "_meta":{"io.modelcontextprotocol/protocolVersion":"2026-07-28",
+            "io.modelcontextprotocol/clientCapabilities":{}},
+        "notifications":{"toolsListChanged":true}}}),
+    );
+    for method in [
+        "notifications/subscriptions/acknowledged",
+        "notifications/tools/list_changed",
+    ] {
+        let v = r.message_by(sb.until, method, |v| v["method"] == method);
+        assert_eq!(
+            v["params"]["_meta"]["io.modelcontextprotocol/subscriptionId"],
+            "s1"
+        );
+        if method == "notifications/subscriptions/acknowledged" {
+            assert_eq!(
+                v["params"]["notifications"],
+                json!({"toolsListChanged":true})
+            );
+        }
+    }
+    r.send(json!({"jsonrpc":"2.0","method":"notifications/cancelled","params":{"requestId":"s1"}}));
+    sb.wait_for("the server received a cancellation with the hub id", || {
+        sb.lines("docs.cancels".into()).iter().any(|line| {
+            line.strip_prefix("cancelled ")
+                .is_some_and(|id| id.parse::<u64>().is_ok())
+        })
+    });
+    assert_eq!(r.call(1)["pid"], sb.pids("docs")[0]);
+    assert_eq!(r.close(), 0);
 }
 
 #[test]
