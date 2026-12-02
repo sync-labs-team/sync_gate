@@ -1349,6 +1349,50 @@ fn modern_client_passes_through_with_its_own_meta() {
 }
 
 #[test]
+fn a_log_level_never_reaches_a_shared_child() {
+    let now = Instant::now();
+    let mut m = stateless_two(now);
+    let line = modern_line(
+        7,
+        "tools/call",
+        json!({"io.modelcontextprotocol/logLevel":"debug", "progressToken":"p",
+               "io.modelcontextprotocol/clientInfo":{"name":"editor","version":"1"}}),
+    );
+    let out = m.client_line(1, &line, now);
+    let sent = &to_child(&out)[0];
+    let meta = &sent["params"]["_meta"];
+    assert!(meta.get("io.modelcontextprotocol/logLevel").is_none());
+    assert_eq!(
+        meta["io.modelcontextprotocol/clientInfo"],
+        json!({"name":"editor","version":"1"})
+    );
+    assert_eq!(
+        meta["io.modelcontextprotocol/clientCapabilities"],
+        json!({"x":1})
+    );
+    assert_eq!(meta["progressToken"], format!("fg-{}", sent["id"]));
+}
+
+#[test]
+fn an_unknown_log_level_is_invalid_params() {
+    let now = Instant::now();
+    let mut m = stateless_two(now);
+    for (rid, level) in [(7, json!("verbose")), (8, json!(3))] {
+        let line = modern_line(
+            rid,
+            "tools/call",
+            json!({"io.modelcontextprotocol/logLevel":level}),
+        );
+        let out = m.client_line(1, &line, now);
+        assert!(to_child(&out).is_empty());
+        let replies = to_client(&out, 1);
+        assert_eq!(replies[0]["id"], rid);
+        assert_eq!(replies[0]["error"]["code"], -32602);
+        assert_eq!(m.in_flight(), 0);
+    }
+}
+
+#[test]
 fn modern_client_discover_is_served_from_cache() {
     let now = Instant::now();
     let mut m = stateless_two(now);
