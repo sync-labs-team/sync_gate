@@ -723,8 +723,29 @@ impl Mux {
         // request that carries every required `_meta` field (basic/index, "_meta").
         if stateless && modern {
             let m = match version.and_then(Value::as_str) {
-                Some(MODERN_VERSION) if field(META_CAPS).is_some_and(Value::is_object) => None,
-                Some(MODERN_VERSION) => Some("clientCapabilities must be an object"),
+                Some(MODERN_VERSION) if !field(META_CAPS).is_some_and(Value::is_object) => {
+                    Some("clientCapabilities must be an object")
+                }
+                Some(MODERN_VERSION)
+                    if field("io.modelcontextprotocol/logLevel").is_some_and(|level| {
+                        !matches!(
+                            level.as_str(),
+                            Some(
+                                "debug"
+                                    | "info"
+                                    | "notice"
+                                    | "warning"
+                                    | "error"
+                                    | "critical"
+                                    | "alert"
+                                    | "emergency"
+                            )
+                        )
+                    }) =>
+                {
+                    Some("logLevel must be a log level")
+                }
+                Some(MODERN_VERSION) => None,
                 Some(ver) => {
                     return push_client(out, c, version_error(&rid, ver, &[MODERN_VERSION]));
                 }
@@ -885,6 +906,13 @@ impl Mux {
         msg["id"] = json!(hub);
         if strict {
             inject_meta(&mut msg);
+        }
+        // Shared child logs have no request id, so asking for them only wastes work.
+        if let Some(meta) = msg
+            .pointer_mut("/params/_meta")
+            .and_then(Value::as_object_mut)
+        {
+            meta.remove("io.modelcontextprotocol/logLevel");
         }
         let mut token = None;
         if let Some(t) = msg.pointer_mut("/params/_meta/progressToken")
