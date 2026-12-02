@@ -975,15 +975,21 @@ fn response_id(bytes: &[u8]) -> Option<String> {
 /// either side: no reply follows a cancel (basic/patterns/cancellation), so its id must not
 /// wait in `flight` for one.
 fn cancelled_id(bytes: &[u8]) -> Option<String> {
-    // Cheap prefix check first: only a cancel is parsed a second time.
-    if prefix_value(bytes, "method")? != "notifications/cancelled" {
+    // The prefix scan only rules a line out (another method, or a response); fields come in any
+    // order, so a cancel's method may lie past it and the whole line (at most 1 MiB) is parsed.
+    if prefix_value(bytes, "method").is_some_and(|m| m != "notifications/cancelled")
+        || prefix_field(bytes, "result").is_some()
+        || prefix_field(bytes, "error").is_some()
+    {
         return None;
     }
     let v = serde_json::from_slice::<Value>(bytes).ok()?;
-    if !matches!(classify(&v), Kind::Notification { .. }) {
-        return None;
+    match classify(&v) {
+        Kind::Notification { method } if method == "notifications/cancelled" => {
+            v.pointer("/params/requestId").map(Value::to_string)
+        }
+        _ => None,
     }
-    v.pointer("/params/requestId").map(Value::to_string)
 }
 /// Why the whole reply to a silent replay is not a success for `key`; `None` when it is.
 fn not_accepted(reply: &[u8], key: &str) -> Option<&'static str> {

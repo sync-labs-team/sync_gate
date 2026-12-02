@@ -517,15 +517,14 @@ fn cancel(id: i64) -> Value {
     json!({"jsonrpc":"2.0","method":"notifications/cancelled","params":{"requestId":id}})
 }
 
-#[test]
-fn a_request_the_client_cancelled_gets_no_lost_hub_error() {
-    let (name, file) = (tmp_name("cancel-c"), methods_file("cancel-c"));
+fn client_cancel(tag: &str, line: String) {
+    let (name, file) = (tmp_name(tag), methods_file(tag));
     let (hub, _) = test_hub_dropping_on(&name, HubReply::Ok, Some(6));
     let mut s = Session::start(config(McpMode::Shared, 0, &file), &name, "docs");
     s.send(request(0, "initialize"));
     s.out.reply(0);
     s.send(request(5, "tools/call"));
-    s.send(cancel(5));
+    s.stdin.as_ref().unwrap().send(line.into_bytes()).unwrap();
     s.send(request(6, "tools/call"));
     // A request that was not cancelled still fails when the hub is lost.
     assert_eq!(s.out.reply(6)["error"]["code"], -32000);
@@ -535,6 +534,29 @@ fn a_request_the_client_cancelled_gets_no_lost_hub_error() {
     let to_5: Vec<_> = s.out.json().into_iter().filter(|v| v["id"] == 5).collect();
     assert!(to_5.is_empty(), "cancelled id 5 was answered: {to_5:?}");
     hub.shutdown();
+}
+
+#[test]
+fn a_request_the_client_cancelled_gets_no_lost_hub_error() {
+    client_cancel(
+        "cancel-c",
+        format!(
+            "{}
+",
+            cancel(5)
+        ),
+    );
+}
+
+#[test]
+fn a_cancel_whose_method_comes_late_still_frees_the_id() {
+    // Fields in any order: the method lies past the relay's 64 KiB prefix scan.
+    let reason = "x".repeat(70 * 1024);
+    let line = format!(
+        "{{\"jsonrpc\":\"2.0\",\"params\":{{\"reason\":\"{reason}\",\"requestId\":5}},\"method\":\"notifications/cancelled\"}}
+"
+    );
+    client_cancel("cancel-l", line);
 }
 
 #[test]
