@@ -17,7 +17,7 @@ To skip the domain, use the GitHub addresses of the same files:
 Pin a version with `-Version 0.1.0` (Windows, in the scriptblock form above) or
 `sh -s -- --version 0.1.0` (macOS, Linux). Running the install command again updates.
 
-Windows ARM64 is not part of 0.2.
+Windows ARM64 is not part of 0.3.
 
 ## What the installer changes
 
@@ -259,7 +259,7 @@ them). When a limit cuts a session, its relay runs the server itself, as when th
 - **`fish` and macOS graphical apps** get no shortcuts.
 - **WSL and containers** without `systemd --user` do not start the daemon by themselves; the
   installer starts nothing there and says how to start `sync_gated`.
-- **Windows ARM64** is not part of 0.2.
+- **Windows ARM64** is not part of 0.3.
 - **Files another account can change are refused** (see [`SECURITY.md`](../SECURITY.md)). The
   installer stops with `writable by other users` and `nothing was changed` when its folder,
   `bin\`, `launcher.cmd`, `install-state.json` or `rollback\` lets another account change them.
