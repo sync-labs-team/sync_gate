@@ -727,8 +727,62 @@ fn status_reports_running_queued_and_decisions() {
     };
     assert_eq!(r.running, vec![(a, sig("cargo build").key, 0)]);
     assert_eq!(r.queued, vec![(b, sig("cargo test").key, 0)]);
-    assert!(r.decisions[0].starts_with('['), "{:?}", r.decisions);
+    assert!(decision_prefix(&r.decisions[0]), "{:?}", r.decisions);
     assert_eq!(r.snapshot.total, 16 * GIB);
+}
+
+fn decision_prefix(line: &str) -> bool {
+    let Some((prefix, _)) = line.split_once("s] ") else {
+        return false;
+    };
+    let Some((date, elapsed)) = prefix.split_once(' ') else {
+        return false;
+    };
+    let pattern = b"[0000-00-00T00:00:00Z";
+    date.len() == pattern.len()
+        && date.bytes().zip(pattern).all(|(actual, &expected)| {
+            if expected == b'0' {
+                actual.is_ascii_digit()
+            } else {
+                actual == expected
+            }
+        })
+        && !elapsed.is_empty()
+        && elapsed.bytes().all(|b| b.is_ascii_digit())
+}
+
+#[test]
+fn decisions_survive_daemon_restart() {
+    let dir = temp_dir("decisions");
+    sync_gate_probe::create_private_dir(&dir).unwrap();
+    for msg in ["hello decision", "second decision"] {
+        let c = Core::new(
+            Config::default(),
+            CostModel::default(),
+            FakeControl::default(),
+            Some(dir.clone()),
+        );
+        c.record_all(Instant::now(), vec![msg.into()]);
+        let Response::Status(report) = c.handle(Request::Status, Instant::now()) else {
+            panic!()
+        };
+        assert_eq!(report.decisions.len(), 1);
+        let contents = std::fs::read_to_string(dir.join("decisions.log")).unwrap();
+        assert!(contents.lines().any(|line| line == report.decisions[0]));
+    }
+    let contents = std::fs::read_to_string(dir.join("decisions.log")).unwrap();
+    assert_eq!(
+        contents
+            .lines()
+            .filter(|line| line.contains("daemon started: pid"))
+            .count(),
+        2
+    );
+    assert!(contents.lines().all(decision_prefix));
+    for msg in ["hello decision", "second decision"] {
+        assert!(contents.lines().any(|line| line.ends_with(msg)));
+    }
+    std::fs::remove_dir_all(dir).unwrap();
 }
 
 // ---- fix round 1 ----
@@ -2577,6 +2631,10 @@ fn owner_script_replies() -> Vec<String> {
         .into_iter()
         .map(|mut r| {
             if let Response::Status(s) = &mut r {
+                for decision in &mut s.decisions {
+                    assert!(decision_prefix(decision), "{decision}");
+                    decision.replace_range(1..21, "1970-01-01T00:00:00Z");
+                }
                 s.daemon = sync_gate_core::DaemonInfo {
                     pid: 1,
                     start_time: 2,

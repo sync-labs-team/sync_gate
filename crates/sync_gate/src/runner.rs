@@ -1353,6 +1353,13 @@ pub(crate) fn render(s: &StatusReport) -> String {
         }
         o.push('\n');
     }
+    if s.daemon.pid != 0 {
+        let _ = write!(o, "daemon: pid {}", s.daemon.pid);
+        if s.daemon.start_time != 0 {
+            let _ = write!(o, ", started {}", sync_gate_core::utc(s.daemon.start_time));
+        }
+        o.push('\n');
+    }
     o.push_str("decisions:\n");
     for d in &s.decisions {
         let _ = writeln!(o, "  {d}");
@@ -1503,6 +1510,21 @@ mod tests {
                 data_dir: data_dir.map(PathBuf::from),
             },
         }))
+    }
+
+    #[test]
+    fn render_daemon_identity() {
+        let Response::Status(mut report) = status_from(None, 42).unwrap() else {
+            panic!()
+        };
+        report.daemon.start_time = 1_700_000_000;
+        let text = render(&report);
+        assert!(text.starts_with("memory:"));
+        assert!(text.contains("daemon: pid 42, started 2023-11-14T22:13:20Z\ndecisions:"));
+        report.daemon.start_time = 0;
+        assert!(render(&report).contains("daemon: pid 42\ndecisions:"));
+        report.daemon = DaemonInfo::default();
+        assert!(!render(&report).contains("daemon:"));
     }
 
     const LOST: &str = "sync_gate: daemon lost, continuing without queue";

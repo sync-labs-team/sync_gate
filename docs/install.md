@@ -213,6 +213,13 @@ throwaway names, so a test cannot touch your real setup.
 The daemon log: on Windows, `daemon.log` in the install folder; on macOS,
 `~/Library/Logs/sync_gate/daemon.log`; on Linux, `journalctl --user -u sync_gated`.
 
+The daemon's decisions (the lines `sync_gate status` shows under `decisions:`, with the UTC time
+and the seconds since the daemon started) also go to `decisions.log` in the data folder. The log
+survives a restart; at 1 MiB it becomes `decisions.log.1`, so normally about 2 MiB at most
+are kept (the current file can grow until rotation succeeds). False alarms (`false alarm`)
+stay in memory and appear only in `sync_gate status`, not in the log.
+Status also shows when the daemon started (`daemon: pid N, started ...`).
+
 ## Shared MCP servers
 
 `sync_gate mcp adopt <name>` writes a `[mcp.<name>]` section to `config.toml`. To stop an
@@ -248,6 +255,13 @@ them). When a limit cuts a session, its relay runs the server itself, as when th
 
 ## Limits
 
+- **A paused job is frozen whole.** Under memory pressure the daemon can pause a running job:
+  every process in its tree stops until memory is back, at most 300 s per pause (`paused #N` and
+  `resumed #N` in the decisions of `sync_gate status`). Time limits inside the job keep counting
+  while it is paused: a test harness that kills a child after N seconds measured with a monotonic
+  clock sees the pause as elapsed time and reports a false timeout. Give such limits a generous
+  margin, or skip the time the harness itself was not running (for example, ignore a gap between
+  two polls much longer than the poll interval).
 - **Windows `PATH` order.** The machine `PATH` comes before the user `PATH`. A program installed
   for all users (Node.js and Go, for example) is found before the shortcuts, so it goes through
   the queue only in PowerShell with the profile block, which puts the shortcuts first. Elsewhere,

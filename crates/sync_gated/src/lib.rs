@@ -1,6 +1,7 @@
 //! Library half of the `sync_gated` daemon: state, control loop, MCP hub, persistence and IPC.
 
 pub mod control_loop;
+pub mod decision_log;
 // Guests are Windows-only; the policy half also builds in every system's tests.
 #[cfg(any(windows, test))]
 mod guest;

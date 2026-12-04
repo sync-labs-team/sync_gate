@@ -1,8 +1,9 @@
 //! Daemon state behind one `Mutex`: queue, dormant tickets, running jobs, cost model and the
-//! decision log. Everything here is pure bookkeeping; no I/O, no process control.
+//! decision log. Bookkeeping only; the sole I/O is appending decisions to disk. No process control.
 
+use crate::decision_log::DecisionLog;
 use std::collections::{HashMap, HashSet, VecDeque};
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use sync_gate_core::{
     Config, CostModel, DaemonInfo, GuestOf, JobSample, JobSignature, MachineSnapshot, Scheduler,
     StatusReport, Ticket, TicketId,
@@ -10,6 +11,15 @@ use sync_gate_core::{
 use sync_gate_probe::GuestUnit;
 
 const MAX_DECISIONS: usize = 50;
+
+pub(crate) fn wall_time() -> String {
+    sync_gate_core::utc(
+        SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_secs(),
+    )
+}
 
 pub struct QueuedJob {
     /// The scheduler's copy, kept so the ticket can go dormant and come back with its age.
@@ -81,6 +91,7 @@ pub struct State<T> {
     /// The "admission held" decision was already logged for the current pause.
     hold_noted: bool,
     decisions: VecDeque<String>,
+    pub log: Option<DecisionLog>,
     started: Instant,
 }
 
@@ -118,18 +129,24 @@ impl<T> State<T> {
             window: Vec::new(),
             hold_noted: false,
             decisions: VecDeque::new(),
+            log: None,
             started,
         }
     }
 
-    /// Appends to the decision log, prefixed with seconds since daemon start; keeps the last 50.
+    /// Appends with UTC and seconds since daemon start; keeps the last 50 in memory.
     pub fn record(&mut self, now: Instant, msg: impl AsRef<str>) {
         let secs = now.saturating_duration_since(self.started).as_secs();
         if self.decisions.len() == MAX_DECISIONS {
             self.decisions.pop_front();
         }
-        self.decisions
-            .push_back(format!("[{secs}s] {}", msg.as_ref()));
+        let line = format!("[{} {secs}s] {}", wall_time(), msg.as_ref());
+        if !msg.as_ref().starts_with("false alarm: ")
+            && let Some(log) = &mut self.log
+        {
+            log.append(&line);
+        }
+        self.decisions.push_back(line);
     }
 
     /// Not-yet-used part of every running job's reservation (the snapshot already holds the used part).
@@ -329,5 +346,34 @@ impl<T> State<T> {
             return Some(q.ticket.guest.as_ref());
         }
         self.dormant.get(&id).map(|(t, _)| t.guest.as_ref())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn false_alarms_stay_in_memory_only() {
+        let dir = std::env::temp_dir().join(format!(
+            "sync-gated-state-{}-false-alarm",
+            std::process::id()
+        ));
+        std::fs::create_dir(&dir).unwrap();
+        let path = dir.join("decisions.log");
+        let now = Instant::now();
+        let mut state = State::<()>::new(Config::default(), CostModel::default(), now);
+        state.log = Some(DecisionLog::new(path.clone()));
+        state.record(now, "false alarm: stable usage");
+        state.record(now, "paused #1");
+        state.record(now, "resumed #1");
+        assert!(state.decisions[0].ends_with("false alarm: stable usage"));
+        assert!(state.decisions[1].ends_with("paused #1"));
+        assert!(state.decisions[2].ends_with("resumed #1"));
+        let contents = std::fs::read_to_string(path).unwrap();
+        assert!(contents.contains("paused #1"));
+        assert!(contents.contains("resumed #1"));
+        assert!(!contents.contains("false alarm"));
+        std::fs::remove_dir_all(dir).unwrap();
     }
 }
