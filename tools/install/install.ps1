@@ -1357,8 +1357,9 @@ function Invoke-SyncGateUninstall {
     foreach ($b in $busy) { Write-SgLine "  still in use: $b" }
     Write-SgLine "Kept (not deleted): config $($dirs.config) and data $($dirs.data)"
     Write-SgLine 'Remove the agent plugin yourself if you installed it:'
-    Write-SgLine '  claude plugin uninstall sync-gate@sync_gate ; claude plugin marketplace remove sync_gate'
-    Write-SgLine '  codex plugin remove sync-gate@sync_gate ; codex plugin marketplace remove sync_gate'
+    Write-SgLine '  claude plugin uninstall sync-gate@sync-labs'
+    Write-SgLine '  codex plugin remove sync-gate@sync-labs'
+    Write-SgLine '  (from the old catalog: sync-gate@sync_gate, then marketplace remove sync_gate)'
 }
 
 function Invoke-SyncGateMain {
