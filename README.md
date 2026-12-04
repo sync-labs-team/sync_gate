@@ -6,7 +6,7 @@
 
 English | [Português](README.pt-BR.md) | [Español](README.es.md)
 
-**The gatekeeper of your machine.** Heavy commands of several coding agents wait their turn, so the memory does not run out.
+**The gatekeeper of your machine.** Heavy commands of several coding agents wait their turn, to ease the pressure on memory.
 
 <a href="https://github.com/sync-labs-team/sync_gate/releases/latest"><img src="https://img.shields.io/github/v/release/sync-labs-team/sync_gate?style=flat&color=E84524&label=release" alt="Latest release" /></a>
 <a href="https://github.com/sync-labs-team/sync_gate/releases"><img src="https://img.shields.io/github/downloads/sync-labs-team/sync_gate/total?style=flat&color=111111" alt="Total downloads" /></a>
@@ -30,7 +30,7 @@ English | [Português](README.pt-BR.md) | [Español](README.es.md)
 
 Coding agents start `cargo build`, `npm test` and `docker build` whenever they decide to, and every session starts its own copy of each MCP server. In the benchmark below, the heavy commands of four agents and 10 MCP sessions took a 16 GB machine to 98% RAM and grew the paging file by 4957 MB.
 
-sync_gate puts one small daemon in front of those commands. A heavy command runs when there is memory for it and waits its turn otherwise. An MCP server you adopt is shared by all sessions. Same work, same machine: peak RAM 90%, paging file growth 2549 MB, and 4 MCP processes instead of 40 (233 MB instead of 2323 MB). The price: the whole run took 1m50s instead of 1m16s, and each command spends 132 ms instead of 13 ms asking for a slot.
+sync_gate puts one small daemon in front of those commands. A heavy command runs when its expected peak fits in the memory budget and waits its turn otherwise. An MCP server you adopt is shared by all sessions. Same work, same machine: peak RAM 90%, paging file growth 2549 MB, and 4 MCP processes instead of 40 (233 MB instead of 2323 MB). The price: the whole run took 1m50s instead of 1m16s and, in the benchmark's trivial-command test, each command spent 132 ms instead of 13 ms asking for a slot (median of 20 runs, idle daemon; [details](docs/benchmark.md)).
 
 <!-- s:highlights -->
 ## Highlights
@@ -41,7 +41,7 @@ sync_gate puts one small daemon in front of those commands. A heavy command runs
 
 ### Queue sized by memory
 
-Builds, tests, installs and `docker build` queue until memory allows. Light commands never wait, except behind `sync_gate run`.
+Builds, tests, installs and `docker build` queue until the memory budget allows. Light commands never wait, except behind `sync_gate run`.
 
 [How it works →](#how-it-works)
 
@@ -50,7 +50,7 @@ Builds, tests, installs and `docker build` queue until memory allows. Light comm
 
 ### Exit 75, not a frozen agent
 
-A command still queued after `max_wait_secs` (90 s by default) exits 75 with `queued: ticket N`, and nothing ran. `sync_gate wait N` runs it with your shell's environment, not the queuing one's.
+A command still queued after `max_wait_secs` (90 s by default) exits 75 with `queued: ticket N`, and nothing ran. `sync_gate wait N` runs it with your shell's environment, not the queuing one's. In the `mxc` and `unelevated` sandbox modes, run the command again ([sandbox](docs/sandbox.md)).
 
 [Docs →](plugin/skills/sync_gate/SKILL.md#exit-codes)
 
@@ -61,7 +61,7 @@ A command still queued after `max_wait_secs` (90 s by default) exits 75 with `qu
 
 ### One MCP server for every session
 
-A shared MCP server you adopted runs up to 3 instances for all your sessions, not one per session.
+A shared MCP server you adopted runs up to 3 instances per sharing key by default (configurable), for all your sessions, not one per session.
 
 [Docs →](docs/install.md#shared-mcp-servers)
 
@@ -81,7 +81,7 @@ Each command of a declared project can get its own database, dropped when the co
 
 ### Codex sandbox, when you allow it
 
-Codex's sandbox uses your queue only if you list it in `guests`.
+On Windows, Codex's sandbox uses your queue only if you list it in `guests`.
 
 [Docs →](docs/sandbox.md)
 
@@ -90,7 +90,7 @@ Codex's sandbox uses your queue only if you list it in `guests`.
 
 ### Installer without administrator rights
 
-It writes only to your folders, checks every file against `SHA256SUMS`, and a run that fails undoes itself.
+It writes only to your folders, checks the distributed files against `SHA256SUMS`, and tries to restore the previous install if a run fails.
 
 [Docs →](docs/install.md#recover)
 
@@ -126,7 +126,7 @@ claude plugin install sync-gate@sync-labs
 sync_gate mcp adopt
 ```
 
-`sync_gate mcp adopt` lists your MCP servers. Adopting is by name (`sync_gate mcp adopt <name>`); nothing is adopted. Codex: [agent plugin](docs/install.md#agent-plugin).
+`sync_gate mcp adopt` lists your MCP servers. Adopting is by name (`sync_gate mcp adopt <name>`); nothing is adopted automatically. Codex: [agent plugin](docs/install.md#agent-plugin).
 
 <!-- s:how -->
 ## How it works
@@ -143,7 +143,7 @@ flowchart LR
     E --> W["sync_gate wait N"] --> Q
 ```
 
-The installer puts shortcuts for heavy programs (`cargo`, `npm`, `pnpm`, `docker`, `pytest` and others) at the front of your `PATH`. A heavy command goes to the daemon, which admits it when its expected peak fits in the free memory. The estimate comes from earlier runs of the same program, words and folder. A ticket that has waited too long gets the next free memory, so a big build does not wait forever. Where the shortcuts do not reach, `sync_gate run -- <command>` does the same.
+The installer puts shortcuts for heavy programs (`cargo`, `npm`, `pnpm`, `docker`, `pytest` and others) at the front of your `PATH`. A heavy command goes to the daemon, which admits it when its expected peak fits in the admission budget. The estimate starts from an initial value and is refined by the history of the command's cost key (program, first words and folder name). A ticket that has waited too long gets the next free memory, so a big build does not wait forever; that can exceed the budget, so the queue lowers memory pressure without an absolute guarantee. Where the shortcuts do not reach, `sync_gate run -- <command>` does the same.
 
 <!-- s:agents -->
 ## Agents

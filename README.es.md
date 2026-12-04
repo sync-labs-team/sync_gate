@@ -4,9 +4,9 @@
 
 # sync_gate
 
-English | [Português](README.pt-BR.md) | [Español](README.es.md)
+[English](README.md) | [Português](README.pt-BR.md) | Español
 
-**El portero de tu máquina.** Los comandos pesados de varios agentes de código esperan su turno, para que la memoria no se acabe.
+**El portero de tu máquina.** Los comandos pesados de varios agentes de código esperan su turno, para aliviar la presión sobre la memoria.
 
 <a href="https://github.com/sync-labs-team/sync_gate/releases/latest"><img src="https://img.shields.io/github/v/release/sync-labs-team/sync_gate?style=flat&color=E84524&label=release" alt="Versión más reciente" /></a>
 <a href="https://github.com/sync-labs-team/sync_gate/releases"><img src="https://img.shields.io/github/downloads/sync-labs-team/sync_gate/total?style=flat&color=111111" alt="Descargas totales" /></a>
@@ -30,7 +30,7 @@ English | [Português](README.pt-BR.md) | [Español](README.es.md)
 
 Los agentes de código lanzan `cargo build`, `npm test` y `docker build` cuando les parece, y cada sesión levanta su propia copia de cada servidor MCP. En el benchmark de abajo, los comandos pesados de cuatro agentes y 10 sesiones MCP llevaron una máquina de 16 GB al 98% de RAM e hicieron crecer el archivo de paginación 4957 MB.
 
-sync_gate pone un daemon pequeño delante de esos comandos. Un comando pesado corre cuando hay memoria para él y, si no la hay, espera su turno. Un servidor MCP que adoptas pasa a ser compartido por todas las sesiones. Mismo trabajo, misma máquina: pico de RAM del 90%, crecimiento de la paginación de 2549 MB y 4 procesos MCP en lugar de 40 (233 MB en lugar de 2323 MB). El costo: la ejecución completa tardó 1m50s en lugar de 1m16s, y cada comando gasta 132 ms en lugar de 13 ms en pedir su turno.
+sync_gate pone un daemon pequeño delante de esos comandos. Un comando pesado corre cuando su pico esperado cabe en el presupuesto de memoria y, si no cabe, espera su turno. Un servidor MCP que adoptas pasa a ser compartido por todas las sesiones. Mismo trabajo, misma máquina: pico de RAM del 90%, crecimiento de la paginación de 2549 MB y 4 procesos MCP en lugar de 40 (233 MB en lugar de 2323 MB). El costo: la ejecución completa tardó 1m50s en lugar de 1m16s y, en la prueba de comando trivial del benchmark, cada comando gastó 132 ms en lugar de 13 ms en pedir su turno (mediana de 20 ejecuciones, daemon inactivo; [detalles](docs/benchmark.md)).
 
 <!-- s:highlights -->
 ## Destacados
@@ -41,7 +41,7 @@ sync_gate pone un daemon pequeño delante de esos comandos. Un comando pesado co
 
 ### Cola según la memoria
 
-Builds, pruebas, instalaciones y `docker build` esperan en la cola hasta que la memoria lo permita. Un comando liviano nunca espera, salvo detrás de `sync_gate run`.
+Builds, pruebas, instalaciones y `docker build` esperan en la cola hasta que el presupuesto de memoria lo permita. Un comando liviano nunca espera, salvo detrás de `sync_gate run`.
 
 [Cómo funciona →](#cómo-funciona)
 
@@ -50,7 +50,7 @@ Builds, pruebas, instalaciones y `docker build` esperan en la cola hasta que la 
 
 ### Código 75 en vez de un agente colgado
 
-Un comando que sigue en la cola después de `max_wait_secs` (90 s por defecto) sale con 75 y `queued: ticket N`, sin haber ejecutado nada. `sync_gate wait N` lo ejecuta con el entorno del shell que lo llama, no el original.
+Un comando que sigue en la cola después de `max_wait_secs` (90 s por defecto) sale con 75 y `queued: ticket N`, sin haber ejecutado nada. `sync_gate wait N` lo ejecuta con el entorno del shell que lo llama, no el original. En los modos de sandbox `mxc` y `unelevated`, ejecuta el comando de nuevo ([sandbox](docs/sandbox.md)).
 
 [Documentación →](plugin/skills/sync_gate/SKILL.md#exit-codes)
 
@@ -61,7 +61,7 @@ Un comando que sigue en la cola después de `max_wait_secs` (90 s por defecto) s
 
 ### Un servidor MCP para todas las sesiones
 
-Un servidor MCP compartido que adoptaste corre hasta 3 instancias para todas tus sesiones, no una por sesión.
+Un servidor MCP compartido que adoptaste corre hasta 3 instancias por clave de compartición, por defecto (configurable), para todas tus sesiones, no una por sesión.
 
 [Documentación →](docs/install.md#shared-mcp-servers)
 
@@ -81,7 +81,7 @@ Cada comando de un proyecto declarado puede tener su propia base, que se borra c
 
 ### Sandbox de Codex, si lo permites
 
-El sandbox de Codex solo usa tu cola si lo listas en `guests`.
+En Windows, el sandbox de Codex solo usa tu cola si lo listas en `guests`.
 
 [Documentación →](docs/sandbox.md)
 
@@ -90,7 +90,7 @@ El sandbox de Codex solo usa tu cola si lo listas en `guests`.
 
 ### Instalador sin administrador
 
-Solo escribe en tus carpetas, verifica cada archivo con `SHA256SUMS`, y una ejecución que falla se deshace sola.
+Solo escribe en tus carpetas, verifica los archivos distribuidos con `SHA256SUMS` y, si una ejecución falla, intenta restaurar la instalación anterior.
 
 [Documentación →](docs/install.md#recover)
 
@@ -126,7 +126,7 @@ claude plugin install sync-gate@sync-labs
 sync_gate mcp adopt
 ```
 
-`sync_gate mcp adopt` lista tus servidores MCP. Adoptar es por nombre (`sync_gate mcp adopt <nombre>`); nada se adopta por ti. Codex: [plugin del agente](docs/install.md#agent-plugin).
+`sync_gate mcp adopt` lista tus servidores MCP. Adoptar es por nombre (`sync_gate mcp adopt <nombre>`); nada se adopta automáticamente. Codex: [plugin del agente](docs/install.md#agent-plugin).
 
 <!-- s:how -->
 ## Cómo funciona
@@ -143,7 +143,7 @@ flowchart LR
     E --> W["sync_gate wait N"] --> Q
 ```
 
-El instalador pone atajos para los programas pesados (`cargo`, `npm`, `pnpm`, `docker`, `pytest` y otros) al principio de tu `PATH`. Un comando pesado va al daemon, que lo admite cuando su pico esperado cabe en la memoria libre. La estimación sale de las ejecuciones anteriores del mismo programa, las mismas palabras y la misma carpeta. Un ticket que esperó demasiado se queda con la próxima memoria que se libere, para que una compilación grande no espere para siempre. Donde los atajos no llegan, `sync_gate run -- <comando>` hace lo mismo.
+El instalador pone atajos para los programas pesados (`cargo`, `npm`, `pnpm`, `docker`, `pytest` y otros) al principio de tu `PATH`. Un comando pesado va al daemon, que lo admite cuando su pico esperado cabe en el presupuesto de admisión. La estimación parte de un valor inicial y se afina con el historial de la clave de costo del comando (programa, primeras palabras y nombre de la carpeta). Un ticket que esperó demasiado se queda con la próxima memoria que se libere, para que una compilación grande no espere para siempre; eso puede superar el presupuesto, así que la cola reduce la presión sobre la memoria, sin garantía absoluta. Donde los atajos no llegan, `sync_gate run -- <comando>` hace lo mismo.
 
 <!-- s:agents -->
 ## Agentes

@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 880 506" width="880" height="506" role="img" aria-labelledby="t d" xml:space="preserve">
-<title id="t">sync_gate: two agents, one machine</title>
-<desc id="d">Two coding agents share one machine. Agent 1 runs cargo build and sync_gate admits it. Agent 2 runs cargo test; there is no memory left for a second heavy job, so it waits. sync_gate status shows the build running and the test queued at position 0. Agent 2&#x27;s command exits 75 with queued: ticket 1796346899484. When the build finishes, sync_gate wait 1796346899484 runs the tests. Real output of sync_gate 0.3.0 against an isolated daemon; the project path is replaced by /work/app.</desc>
+<title id="t">sync_gate: two agents, one machine (condensed demo)</title>
+<desc id="d">Condensed demonstration with excerpts of real output. Two coding agents share one machine. Agent 1 runs cargo build and sync_gate admits it. Agent 2 runs cargo test; the admission budget does not fit a second heavy job, so it waits. sync_gate status shows the build running and the test queued at position 0. Agent 2&#x27;s command exits 75 with queued: ticket 1796346899484. When the build finishes, sync_gate wait 1796346899484 runs the tests. Excerpts of sync_gate 0.3.0 against an isolated daemon, with the compiler and status output trimmed; the project path is replaced by /work/app.</desc>
 <style>
 text{font:13px ui-monospace,SFMono-Regular,Menlo,Consolas,"Liberation Mono",monospace;fill:#F2F2F2;white-space:pre}
 .win{fill:#111111;stroke:#2B2B2B}.pane{fill:#181818}.cover{fill:#181818;transform-box:fill-box;transform-origin:right;transform:scaleX(0)}

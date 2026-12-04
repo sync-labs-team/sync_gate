@@ -25,16 +25,23 @@ const TITLES: [(&str, &str, &str, &str); 11] = [
     ("license", "License", "Licença", "Licencia"),
 ];
 
-const LANG_LINE: &str = "English | [Português](README.pt-BR.md) | [Español](README.es.md)";
+/// The language line of each file: the other languages are links, the current one is plain text.
+fn lang_line(name: &str) -> &'static str {
+    match name {
+        "README.md" => "English | [Português](README.pt-BR.md) | [Español](README.es.md)",
+        "README.pt-BR.md" => "[English](README.md) | Português | [Español](README.es.md)",
+        _ => "[English](README.md) | [Português](README.pt-BR.md) | Español",
+    }
+}
 const FILES: [&str; 3] = ["README.md", "README.pt-BR.md", "README.es.md"];
 const BENCH_OPEN: &str = "<!-- bench -->";
 const BENCH_CLOSE: &str = "<!-- /bench -->";
 /// The title and the language line sit in the centered header, within its first lines.
 const HEADER_LINES: usize = 12;
-/// A little above the current READMEs (223 lines; 1034 words of English prose): room for a fix,
+/// A little above the current READMEs (223 lines; 1105 words of English prose): room for a fix,
 /// not for a new section. Raise them on purpose, in the same change that needs it.
 const MAX_LINES: usize = 240;
-const MAX_WORDS: usize = 1100;
+const MAX_WORDS: usize = 1115;
 
 fn root() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..")
@@ -117,16 +124,25 @@ fn outside_code(text: &str) -> String {
 }
 
 /// Relative link and image targets, in Markdown (`](target)`) and in HTML (`src="..."`,
-/// `href="..."`), that are not a URL or a same-page anchor.
-fn local_targets(text: &str) -> BTreeSet<String> {
+/// `href="..."`), that are not a URL, a same-page anchor or the language line (`README*`, which
+/// differs by file). The flag is true for an image (`src`).
+fn local_targets(text: &str) -> BTreeSet<(bool, String)> {
     let mut set = BTreeSet::new();
     let text = outside_code(text);
-    for (open, close) in [("](", ')'), ("src=\"", '"'), ("href=\"", '"')] {
+    for (open, close, image) in [
+        ("](", ')', false),
+        ("src=\"", '"', true),
+        ("href=\"", '"', false),
+    ] {
         for part in text.split(open).skip(1) {
             if let Some(end) = part.find(close) {
                 let t = &part[..end];
-                if !t.starts_with("http") && !t.starts_with('#') && !t.starts_with("mailto:") {
-                    set.insert(t.to_string());
+                if !t.starts_with("http")
+                    && !t.starts_with("README")
+                    && !t.starts_with('#')
+                    && !t.starts_with("mailto:")
+                {
+                    set.insert((image, t.to_string()));
                 }
             }
         }
@@ -135,14 +151,24 @@ fn local_targets(text: &str) -> BTreeSet<String> {
 }
 
 /// Words a reader reads: outside code blocks, without HTML tags and comments (badges, image
-/// attributes) and without the targets of Markdown links.
+/// attributes) and without the targets of Markdown links. Inline code stays: `<name>` is text.
 fn prose_words(text: &str) -> usize {
+    let chars: Vec<char> = outside_code(text).chars().collect();
     let mut plain = String::new();
-    let mut in_tag = false;
-    for c in outside_code(text).chars() {
+    let (mut in_tag, mut in_code) = (false, false);
+    for (i, &c) in chars.iter().enumerate() {
+        let tag_start = !in_code
+            && c == '<'
+            && chars
+                .get(i + 1)
+                .is_some_and(|n| n.is_ascii_alphabetic() || *n == '/' || *n == '!');
         match c {
-            '<' => in_tag = true,
+            _ if tag_start => in_tag = true,
             '>' if in_tag => in_tag = false,
+            '`' if !in_tag => {
+                in_code = !in_code;
+                plain.push(c);
+            }
             _ if !in_tag => plain.push(c),
             _ => {}
         }
@@ -160,6 +186,19 @@ fn prose_words(text: &str) -> usize {
 }
 
 #[test]
+fn prose_words_keeps_inline_code_and_drops_real_tags() {
+    assert_eq!(prose_words("run `a <name>` now"), 4);
+    assert_eq!(
+        prose_words(
+            "<b>one</b> <!-- two --> three
+<img src=\"x\" />"
+        ),
+        2
+    );
+    assert_eq!(prose_words("a < b and c"), 4);
+}
+
+#[test]
 fn readmes_exist_and_start_the_same_way() {
     for (name, t) in readmes() {
         let header: Vec<&str> = t.lines().take(HEADER_LINES).collect();
@@ -168,9 +207,10 @@ fn readmes_exist_and_start_the_same_way() {
             Some(&"# sync_gate"),
             "{name}: the first heading must be `# sync_gate`, within the first {HEADER_LINES} lines"
         );
+        let want = lang_line(name);
         assert!(
-            header.contains(&LANG_LINE),
-            "{name}: the language line is missing or different from `{LANG_LINE}`"
+            header.contains(&want),
+            "{name}: the language line is missing or different from `{want}`"
         );
     }
 }
@@ -255,7 +295,7 @@ fn same_links_and_images() {
     let all = readmes();
     let first = local_targets(&all[0].1);
     assert!(
-        first.contains("docs/install.md"),
+        first.contains(&(false, "docs/install.md".to_string())),
         "README.md must link docs/install.md"
     );
     for (name, t) in &all[1..] {
@@ -265,11 +305,17 @@ fn same_links_and_images() {
             "{name}: relative links or images differ from README.md"
         );
     }
-    for target in &first {
-        let path = target.split('#').next().unwrap_or(target);
+    // An image must be a file; a link may also be a folder. Anchors (`#...`) are not checked.
+    for (image, target) in &first {
+        let path = root().join(target.split('#').next().unwrap_or(target));
+        let ok = if *image {
+            path.is_file()
+        } else {
+            path.exists()
+        };
         assert!(
-            root().join(path).exists(),
-            "README.md: {target} does not exist"
+            ok,
+            "README.md: {target} does not exist (or an image is not a file)"
         );
     }
 }
