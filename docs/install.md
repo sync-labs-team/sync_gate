@@ -2,7 +2,7 @@
 
 The installer never asks for administrator rights and writes only to folders and settings of your
 own account. Files come from the GitHub release over HTTPS, and are checked against `SHA256SUMS`
-before anything is changed. When the release has no ready binary for a Linux or macOS machine (today: macOS), the installer builds from the release tag with `cargo install` instead, and there is no `SHA256SUMS` check on that build.
+before anything is changed. When the release has no ready binary for a Linux or macOS machine on `x86_64` or `aarch64` (today: macOS), the installer builds from the release tag with `cargo install` instead, and there is no `SHA256SUMS` check on that build.
 
 | System | Install or update | Uninstall |
 |---|---|---|
@@ -55,7 +55,7 @@ Install and uninstall are serialized per home directory with the lock file `~/.s
 The installer needs `flock` or Perl with `flock` support to acquire it. The file stays in place between
 runs. The operating system releases the lock once the installer and its active commands exit.
 
-The release publishes prebuilt files for Windows and Linux only. A Linux or macOS machine with no prebuilt file for its
+The release publishes prebuilt files for Windows and Linux only. A Linux or macOS machine on `x86_64` or `aarch64` with no prebuilt file for its
 system and architecture, macOS included, builds the release with `cargo` (it needs Rust); the installer
 says so before it starts. The macOS path has not been run yet.
 
