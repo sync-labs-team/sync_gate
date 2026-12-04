@@ -752,6 +752,34 @@ fn decision_prefix(line: &str) -> bool {
 }
 
 #[test]
+fn pressure_false_alarms_reach_status_but_not_disk() {
+    let dir = temp_dir("false-alarm");
+    sync_gate_probe::create_private_dir(&dir).unwrap();
+    let c = Core::new(
+        Config::default(),
+        CostModel::default(),
+        FakeControl::default(),
+        Some(dir.clone()),
+    );
+    let t0 = Instant::now();
+    let mut m = FakeMeasure::default();
+    let (a, _) = two_running(&c, &mut m, t0);
+    m.snap = free(400 * MIB);
+    m.rss = HashMap::from([(100, 100 * MIB), (200, 100 * MIB)]);
+    c.tick(&mut m, t0);
+    c.tick(&mut m, t0 + Duration::from_secs(1));
+    assert!(
+        has_decision(&c, "false alarm: not growing"),
+        "{:?}",
+        decisions(&c)
+    );
+    let contents = std::fs::read_to_string(dir.join("decisions.log")).unwrap();
+    assert!(!contents.contains("false alarm"), "{contents}");
+    assert!(contents.contains(&format!("admitted #{a}")), "{contents}");
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
 fn decisions_survive_daemon_restart() {
     let dir = temp_dir("decisions");
     sync_gate_probe::create_private_dir(&dir).unwrap();

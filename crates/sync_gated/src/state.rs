@@ -134,16 +134,24 @@ impl<T> State<T> {
         }
     }
 
-    /// Appends with UTC and seconds since daemon start; keeps the last 50 in memory.
+    /// Appends to disk and status with UTC and seconds since daemon start.
     pub fn record(&mut self, now: Instant, msg: impl AsRef<str>) {
+        self.record_decision(now, msg.as_ref(), true);
+    }
+
+    /// Records frequent diagnostic decisions only in status, preserving disk history.
+    pub(crate) fn record_status_only(&mut self, now: Instant, msg: impl AsRef<str>) {
+        self.record_decision(now, msg.as_ref(), false);
+    }
+
+    /// Keeps the last 50 decisions in memory, including status-only ones.
+    fn record_decision(&mut self, now: Instant, msg: &str, persist: bool) {
         let secs = now.saturating_duration_since(self.started).as_secs();
         if self.decisions.len() == MAX_DECISIONS {
             self.decisions.pop_front();
         }
-        let line = format!("[{} {secs}s] {}", wall_time(), msg.as_ref());
-        if !msg.as_ref().starts_with("false alarm: ")
-            && let Some(log) = &mut self.log
-        {
+        let line = format!("[{} {secs}s] {msg}", wall_time());
+        if persist && let Some(log) = &mut self.log {
             log.append(&line);
         }
         self.decisions.push_back(line);
@@ -354,7 +362,28 @@ mod tests {
     use super::*;
 
     #[test]
-    fn false_alarms_stay_in_memory_only() {
+    fn ordinary_decisions_are_persisted_regardless_of_wording() {
+        let dir = std::env::temp_dir().join(format!(
+            "sync-gated-state-{}-ordinary-decision",
+            std::process::id()
+        ));
+        std::fs::create_dir(&dir).unwrap();
+        let path = dir.join("decisions.log");
+        let now = Instant::now();
+        let mut state = State::<()>::new(Config::default(), CostModel::default(), now);
+        state.log = Some(DecisionLog::new(path.clone()));
+        state.record(now, "paused #1");
+        state.record(now, "false alarm: diagnostic note from a service");
+        let contents = std::fs::read_to_string(path).unwrap();
+        assert!(
+            contents.contains("false alarm: diagnostic note from a service"),
+            "{contents}"
+        );
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn status_only_decisions_stay_in_memory_regardless_of_wording() {
         let dir = std::env::temp_dir().join(format!(
             "sync-gated-state-{}-false-alarm",
             std::process::id()
@@ -364,16 +393,16 @@ mod tests {
         let now = Instant::now();
         let mut state = State::<()>::new(Config::default(), CostModel::default(), now);
         state.log = Some(DecisionLog::new(path.clone()));
-        state.record(now, "false alarm: stable usage");
+        state.record_status_only(now, "pressure does not warrant a pause");
         state.record(now, "paused #1");
         state.record(now, "resumed #1");
-        assert!(state.decisions[0].ends_with("false alarm: stable usage"));
+        assert!(state.decisions[0].ends_with("pressure does not warrant a pause"));
         assert!(state.decisions[1].ends_with("paused #1"));
         assert!(state.decisions[2].ends_with("resumed #1"));
         let contents = std::fs::read_to_string(path).unwrap();
         assert!(contents.contains("paused #1"));
         assert!(contents.contains("resumed #1"));
-        assert!(!contents.contains("false alarm"));
+        assert!(!contents.contains("pressure does not warrant a pause"));
         std::fs::remove_dir_all(dir).unwrap();
     }
 }

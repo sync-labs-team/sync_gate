@@ -1208,7 +1208,7 @@ impl<C: Control> Core<C> {
                 Some(Act::Pause(victim, j.pid?, reason, guest))
             }
             Verdict::FalseAlarm { reason } => {
-                st.record(now, format!("false alarm: {reason}"));
+                st.record_status_only(now, format!("false alarm: {reason}"));
                 None
             }
             Verdict::Ok => None,

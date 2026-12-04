@@ -8,6 +8,11 @@ pub struct DecisionLog {
     warned: bool,
 }
 
+enum LogFailure {
+    Append(io::Error),
+    Rotate(io::Error),
+}
+
 impl DecisionLog {
     pub fn new(path: PathBuf) -> Self {
         Self {
@@ -18,23 +23,30 @@ impl DecisionLog {
     }
 
     pub fn append(&mut self, line: &str) {
-        if let Err(e) = self.write_line(line)
-            && !self.warned
-        {
-            self.warned = true;
-            let _ = writeln!(
-                io::stderr(),
-                "sync_gated: cannot write {}: {e}; decisions stay in memory only",
-                self.path.display()
-            );
+        let result = self.write_line(line);
+        if self.warned {
+            return;
         }
+        let (operation, e, consequence) = match result {
+            Ok(()) => return,
+            Err(LogFailure::Append(e)) => {
+                ("append to", e, "some decisions may be missing from disk")
+            }
+            Err(LogFailure::Rotate(e)) => ("rotate", e, "decision appended without rotation"),
+        };
+        self.warned = true;
+        let _ = writeln!(
+            io::stderr(),
+            "sync_gated: cannot {operation} {}: {e}; {consequence}",
+            self.path.display()
+        );
     }
 
-    fn write_line(&self, line: &str) -> io::Result<()> {
+    fn write_line(&self, line: &str) -> Result<(), LogFailure> {
         let len = match fs::metadata(&self.path) {
             Ok(meta) => meta.len(),
             Err(e) if e.kind() == io::ErrorKind::NotFound => 0,
-            Err(e) => return Err(e),
+            Err(e) => return Err(LogFailure::Append(e)),
         };
         let rotation = if len > 0 && len.saturating_add(line.len() as u64 + 1) > self.max {
             fs::rename(&self.path, self.path.with_file_name("decisions.log.1"))
@@ -48,8 +60,9 @@ impl DecisionLog {
             use std::os::unix::fs::OpenOptionsExt;
             opts.mode(0o600);
         }
-        writeln!(opts.open(&self.path)?, "{line}")?;
-        rotation
+        let mut file = opts.open(&self.path).map_err(LogFailure::Append)?;
+        writeln!(file, "{line}").map_err(LogFailure::Append)?;
+        rotation.map_err(LogFailure::Rotate)
     }
 }
 
@@ -98,11 +111,7 @@ mod tests {
 
     #[test]
     fn decision_log_keeps_lines_when_rotation_fails() {
-        let dir = std::env::temp_dir().join(format!(
-            "sync-gated-log-{}-blocked-rotation",
-            std::process::id()
-        ));
-        fs::create_dir(&dir).unwrap();
+        let dir = temp_dir("blocked-rotation");
         let path = dir.join("decisions.log");
         fs::create_dir(dir.join("decisions.log.1")).unwrap();
         let mut log = DecisionLog::new(path.clone());
@@ -113,5 +122,46 @@ mod tests {
         assert_eq!(fs::read_to_string(path).unwrap(), "first\nsecond\nthird\n");
         assert!(log.warned);
         fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn decision_log_recovers_after_append_failure() {
+        let dir = temp_dir("blocked-append");
+        let path = dir.join("decisions.log");
+        fs::create_dir(&path).unwrap();
+        let mut log = DecisionLog::new(path.clone());
+        log.append("first");
+        log.append("second");
+        fs::remove_dir(&path).unwrap();
+        log.append("third");
+        assert_eq!(fs::read_to_string(path).unwrap(), "third\n");
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    // append writes to real stderr, not libtest's captured output.
+    fn stderr_of(test_name: &str) -> String {
+        let output = std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", &format!("decision_log::tests::{test_name}")])
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{output:?}");
+        assert!(String::from_utf8_lossy(&output.stdout).contains("1 passed"));
+        String::from_utf8(output.stderr).unwrap()
+    }
+
+    #[test]
+    fn rotation_failure_warns_once_about_rotation_not_data_loss() {
+        let stderr = stderr_of("decision_log_keeps_lines_when_rotation_fails");
+        assert_eq!(stderr.lines().count(), 1, "{stderr}");
+        assert!(stderr.contains("cannot rotate"), "{stderr}");
+        assert!(!stderr.contains("memory only"), "{stderr}");
+    }
+
+    #[test]
+    fn append_failure_warns_once_about_missing_disk_decisions() {
+        let stderr = stderr_of("decision_log_recovers_after_append_failure");
+        assert_eq!(stderr.lines().count(), 1, "{stderr}");
+        assert!(stderr.contains("cannot append"), "{stderr}");
+        assert!(stderr.contains("may be missing from disk"), "{stderr}");
     }
 }
