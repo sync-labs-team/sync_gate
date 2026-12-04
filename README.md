@@ -6,7 +6,7 @@
 
 English | [Português](README.pt-BR.md) | [Español](README.es.md)
 
-**The gatekeeper of your machine.** Heavy commands of several coding agents wait their turn, to ease the pressure on memory.
+**Keep RAM usage under control.** sync_gate queues memory-intensive commands from multiple coding agents.
 
 <a href="https://github.com/sync-labs-team/sync_gate/releases/latest"><img src="https://img.shields.io/github/v/release/sync-labs-team/sync_gate?style=flat&color=E84524&label=release" alt="Latest release" /></a>
 <a href="https://github.com/sync-labs-team/sync_gate/releases"><img src="https://img.shields.io/github/downloads/sync-labs-team/sync_gate/total?style=flat&color=111111" alt="Total downloads" /></a>
@@ -28,9 +28,9 @@ English | [Português](README.pt-BR.md) | [Español](README.es.md)
 <!-- s:why -->
 ## Why
 
-Coding agents start `cargo build`, `npm test` and `docker build` whenever they decide to, and every session starts its own copy of each MCP server. In the benchmark below, the heavy commands of four agents and 10 MCP sessions took a 16 GB machine to 98% RAM and grew the paging file by 4957 MB.
+Coding agents launch commands such as `cargo build`, `npm test` and `docker build` independently, and each session starts its own copy of every MCP server. In the benchmark below, memory-intensive commands from four agents and 10 MCP sessions pushed a 16 GB machine to 98% RAM usage and increased the paging file by 4957 MB.
 
-sync_gate puts one small daemon in front of those commands. A heavy command runs when its expected peak fits in the memory budget and waits its turn otherwise. An MCP server you adopt is shared by all sessions. Same work, same machine: peak RAM 90%, paging file growth 2549 MB, and 4 MCP processes instead of 40 (233 MB instead of 2323 MB). The price: the whole run took 1m50s instead of 1m16s and, in the benchmark's trivial-command test, each command spent 132 ms instead of 13 ms asking for a slot (median of 20 runs, idle daemon; [details](docs/benchmark.md)).
+sync_gate coordinates those commands through a small daemon. Memory-intensive commands wait until their estimated peak usage fits within the memory budget. All sessions share the MCP servers you adopt. With the same workload and machine, peak RAM usage fell to 90%, paging file growth fell to 2549 MB, and the MCP process count dropped from 40 to 4 (2323 MB to 233 MB of MCP memory). The trade-off: total runtime rose from 1m16s to 1m50s, and requesting a slot for a trivial command took 132 ms instead of 13 ms (median of 20 runs with an idle daemon; [details](docs/benchmark.md)).
 
 <!-- s:highlights -->
 ## Highlights
@@ -39,18 +39,18 @@ sync_gate puts one small daemon in front of those commands. A heavy command runs
 <tr>
 <td width="50%" valign="top">
 
-### Queue sized by memory
+### Memory-aware queuing
 
-Builds, tests, installs and `docker build` queue until the memory budget allows. Light commands never wait, except behind `sync_gate run`.
+Builds, tests, installs and `docker build` queue until the memory budget allows them to run. Lightweight commands run immediately unless invoked through `sync_gate run`.
 
 [How it works →](#how-it-works)
 
 </td>
 <td width="50%" valign="top">
 
-### Exit 75, not a frozen agent
+### Exit code 75 instead of a stalled agent
 
-A command still queued after `max_wait_secs` (90 s by default) exits 75 and nothing ran. Normally it prints `queued: ticket N`, and `sync_gate wait N` runs it with your shell's environment, not the queuing one's. In the `mxc` and `unelevated` sandbox modes there is no ticket to resume: it prints `still queued; this sandbox cannot resume a ticket later, so it was given back: run the command again`, and you run the command again ([sandbox](docs/sandbox.md)).
+If a command is still queued after `max_wait_secs` (90 s by default), it exits with code 75 without running. It normally prints `queued: ticket N`; `sync_gate wait N` runs it using your current shell environment rather than the original one. In the `mxc` and `unelevated` sandbox modes, there is no ticket to resume. Instead, you see `still queued; this sandbox cannot resume a ticket later, so it was given back: run the command again`, and you must rerun the command ([sandbox](docs/sandbox.md)).
 
 [Docs →](plugin/skills/sync_gate/SKILL.md#exit-codes)
 
@@ -59,9 +59,9 @@ A command still queued after `max_wait_secs` (90 s by default) exits 75 and noth
 <tr>
 <td width="50%" valign="top">
 
-### One MCP server for every session
+### Shared MCP servers across sessions
 
-A shared MCP server you adopted runs up to 3 instances per sharing key by default (configurable), for all your sessions, not one per session.
+By default, all sessions share up to 3 instances of each adopted MCP server per sharing key, rather than starting one per session. This limit is configurable.
 
 [Docs →](docs/install.md#shared-mcp-servers)
 
@@ -70,7 +70,7 @@ A shared MCP server you adopted runs up to 3 instances per sharing key by defaul
 
 ### A PostgreSQL database per command
 
-Each command of a declared project can get its own database, dropped when the command ends, on a server the daemon runs with your PostgreSQL binaries.
+Each command in a configured project can get its own database, which is dropped when the command finishes. The daemon runs the server using your PostgreSQL binaries.
 
 [Docs →](docs/postgres.md)
 
@@ -79,18 +79,18 @@ Each command of a declared project can get its own database, dropped when the co
 <tr>
 <td width="50%" valign="top">
 
-### Codex sandbox, when you allow it
+### Opt-in access for the Codex sandbox
 
-On Windows, Codex's sandbox uses your queue only if you list it in `guests`.
+On Windows, the Codex sandbox can access your queue only if you list it in `guests`.
 
 [Docs →](docs/sandbox.md)
 
 </td>
 <td width="50%" valign="top">
 
-### Installer without administrator rights
+### Installation without administrator rights
 
-It writes only to your folders, checks the distributed files against `SHA256SUMS`, and tries to restore the previous install if a run fails.
+The installer writes only to your own folders, verifies the distributed files against `SHA256SUMS`, and attempts to restore the previous installation if the install fails.
 
 [Docs →](docs/install.md#recover)
 
@@ -113,9 +113,9 @@ Linux x64 and arm64:
 curl -fsSL https://gate.synclabs.team/install.sh | sh
 ```
 
-No administrator rights. It only writes to your folders. Update, uninstall and recovery: [docs/install.md](docs/install.md).
+No administrator rights required. The installer writes only to your own folders. For updates, uninstallation and recovery, see [docs/install.md](docs/install.md).
 
-The release has no macOS binary: on macOS the same script builds sync_gate from source with `cargo` (Rust required), and sync_gate is not tested on macOS yet.
+There is no prebuilt macOS binary. On macOS, the same script builds sync_gate from source with `cargo` (Rust required). sync_gate has not yet been tested on macOS.
 
 <!-- s:quickstart -->
 ## Quickstart
@@ -126,7 +126,7 @@ claude plugin install sync-gate@sync-labs
 sync_gate mcp adopt
 ```
 
-`sync_gate mcp adopt` lists your MCP servers. Adopting is by name (`sync_gate mcp adopt <name>`); nothing is adopted automatically. Codex: [agent plugin](docs/install.md#agent-plugin).
+`sync_gate mcp adopt` lists your MCP servers. Adoption is opt-in: choose a server by name (`sync_gate mcp adopt <name>`). For Codex, see the [agent plugin](docs/install.md#agent-plugin).
 
 <!-- s:how -->
 ## How it works
@@ -144,7 +144,7 @@ flowchart LR
     E -- "sandbox mxc/unelevated" --> G["run the command again"]
 ```
 
-The installer puts shortcuts for heavy programs (`cargo`, `npm`, `pnpm`, `docker`, `pytest` and others) at the front of your `PATH`. A heavy command goes to the daemon, which admits it when its expected peak fits in the admission budget. The estimate starts from an initial value and is refined by the history of the command's cost key (program, first words and folder name). A ticket that has waited too long gets the next free memory, so a big build does not wait forever; that can exceed the budget, so the queue lowers memory pressure without an absolute guarantee. Where the shortcuts do not reach, `sync_gate run -- <command>` does the same.
+The installer places shortcuts for memory-intensive programs (`cargo`, `npm`, `pnpm`, `docker`, `pytest` and others) at the front of your `PATH`. The daemon admits a heavy command when its estimated peak memory usage fits within the admission budget. It refines the initial estimate using historical data for the command's cost key (program, first words and folder name). To prevent indefinite waits for large builds, overdue tickets are admitted when memory next becomes available, even if this exceeds the budget. Queuing reduces memory pressure but cannot guarantee a memory limit. For commands not covered by shortcuts, use `sync_gate run -- <command>`.
 
 <!-- s:agents -->
 ## Agents
@@ -164,7 +164,7 @@ The installer puts shortcuts for heavy programs (`cargo`, `npm`, `pnpm`, `docker
 
 ![Memory with and without sync_gate](docs/benchmark.svg)
 
-The same heavy work twice on one machine, without and with sync_gate. It is a proxy: the heavy commands of 4 agents and 10 MCP sessions, without the agents themselves. To run it on your machine: [docs/benchmark.md](docs/benchmark.md).
+The benchmark runs the same workload twice on one machine, with and without sync_gate. It measures memory-intensive commands from 4 agents and 10 MCP sessions, excluding the agent processes themselves. To reproduce the benchmark, see [docs/benchmark.md](docs/benchmark.md).
 
 <details>
 <summary>Full table and test machine</summary>
@@ -190,18 +190,18 @@ median of 3 runs, range in parentheses (minimum-maximum).
 | Complete phases | 3 of 3 | 3 of 3 |
 <!-- /bench -->
 
-Windows 11, 16 GB RAM, 8 cores (16 logical CPUs), Docker Engine 27.5.1 via the Docker API. All six phases used the same signed, read-only local APT mirror and the same synthetic localhost configuration for the second Next.js build. Docker ran APT offline and installed packages in every phase with `--no-cache`. The timings exclude the earlier Internet downloads for APT. BuildKit could reuse context blobs. Other agent sessions open; their RAM was not excluded. No agents launched. Installed daemon active; guard clean. Daemon memory refers to the isolated benchmark daemon. MB = MiB.
+Windows 11, 16 GB RAM, 8 cores (16 logical CPUs), Docker Engine 27.5.1 via the Docker API. All six phases used the same signed, read-only local APT mirror and the same synthetic localhost configuration for the second Next.js build. Docker ran APT offline and installed packages in every phase with `--no-cache`. The timings exclude the earlier Internet downloads for APT. BuildKit could reuse context blobs. Other agent sessions were open; their RAM usage was included. No agents were launched. The installed daemon was active, and the contamination guard reported no contamination. Daemon memory refers to the isolated benchmark daemon. MB = MiB.
 
 </details>
 
 <!-- s:limits -->
 ## Limits
 
-- On Windows, the files of pending commands can be read by the accounts of Codex's sandbox group. A pending command stays on disk until it runs, or for up to 25 hours. An `elevated` guest that does not enqueue, and an orphan marker, have no time limit. Do not put a secret on a command line. More in [SECURITY.md](SECURITY.md).
-- The cost key (program, up to two short words, folder name) appears in `sync_gate status`, so it enters the agent's context and reaches the provider of the agent's model.
-- On Windows, the shortcut does not hide a program that exists only as a `.ps1` when you run `sync_gate shims install`. If one appears later, it exits 127 with an instruction until the next install.
-- The benchmark is a proxy: agent processes are not included.
-- Weekly, the daemon checks GitHub for a newer release; `status` shows it. Off: `update_check_days = 0` ([details](docs/install.md#update)).
+- On Windows, accounts in Codex's sandbox group can read pending-command files. A pending command stays on disk until it runs, or for up to 25 hours. Files from `elevated` guests that never join the queue and orphan markers have no time limit on retention. Do not put secrets on command lines. See [SECURITY.md](SECURITY.md).
+- The cost key (program, up to two short words, folder name) appears in `sync_gate status` and reaches the model provider through the agent's context.
+- On Windows, shortcuts do not shadow programs that exist only as `.ps1` files when you run `sync_gate shims install`. If one appears later, the shortcut exits with code 127 and instructions until you reinstall the shortcuts.
+- The benchmark measures workloads, not the agent processes themselves.
+- The daemon checks GitHub weekly for a newer release and reports it in `status`. Set `update_check_days = 0` to disable this check ([details](docs/install.md#update)).
 
 <!-- s:docs -->
 ## Documentation
@@ -216,9 +216,9 @@ Windows 11, 16 GB RAM, 8 cores (16 logical CPUs), Docker Engine 27.5.1 via the D
 <!-- s:contributing -->
 ## Contributing
 
-Bugs and ideas are welcome as [issues](https://github.com/sync-labs-team/sync_gate/issues); search the existing ones first. For a change, describe it in an issue before the pull request, add a test that fails without the change, and keep `cargo xtask ci` green. On Windows, run the tests through `cargo xtask ci`: it keeps their data folders where other accounts cannot change them. Coding agents working here: read [AGENTS.md](AGENTS.md).
+Report bugs and suggest improvements through [issues](https://github.com/sync-labs-team/sync_gate/issues); search existing issues first. Before submitting a pull request, describe the change in an issue, add a test that fails without it, and keep `cargo xtask ci` passing. On Windows, run tests through `cargo xtask ci` so other accounts cannot modify the test data folders. Coding agents: read [AGENTS.md](AGENTS.md).
 
 <!-- s:license -->
 ## License
 
-MIT or Apache-2.0, at your option: [LICENSE-MIT](LICENSE-MIT), [LICENSE-APACHE](LICENSE-APACHE).
+Licensed under either MIT or Apache-2.0, at your option: [LICENSE-MIT](LICENSE-MIT), [LICENSE-APACHE](LICENSE-APACHE).
