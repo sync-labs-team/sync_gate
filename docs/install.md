@@ -261,7 +261,13 @@ them). When a limit cuts a session, its relay runs the server itself, as when th
   while it is paused: a test harness that kills a child after N seconds measured with a monotonic
   clock sees the pause as elapsed time and reports a false timeout. Give such limits a generous
   margin, or skip the time the harness itself was not running (for example, ignore a gap between
-  two polls much longer than the poll interval).
+  two polls much longer than the poll interval). To diagnose a timeout after the job has resumed,
+  match its ticket number (read from the admitted job's `SYNC_GATE_JOB` environment variable,
+  when present) to the `paused #N` and `resumed #N` entries in the decisions log
+  (see [Where things are](#where-things-are)). Their UTC timestamps help distinguish a pause
+  from time spent executing. The log is best-effort and rotates, so a missing entry does not
+  prove that the job was never paused. It is not a reliable per-job notification or deadline
+  extension mechanism.
 - **Windows `PATH` order.** The machine `PATH` comes before the user `PATH`. A program installed
   for all users (Node.js and Go, for example) is found before the shortcuts, so it goes through
   the queue only in PowerShell with the profile block, which puts the shortcuts first. Elsewhere,
