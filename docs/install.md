@@ -108,8 +108,8 @@ It then stops the daemon, removes the shortcuts, undoes what it added (the `PATH
 variables, profile or shell-file blocks, the task, the unit or the plist) and deletes the programs.
 Only the entries this installation added are removed; the same text that was already there before
 stays. Your configuration and data folders are kept: the installer says where. The agent plugin is
-not removed; do it with `claude plugin uninstall sync-gate@sync_gate` and
-`codex plugin remove sync-gate@sync_gate`.
+not removed; do it with `claude plugin uninstall sync-gate@sync-labs` and
+`codex plugin remove sync-gate@sync-labs` (`sync-gate@sync_gate` for installs from the old catalog).
 
 ## Agent plugin
 
@@ -121,6 +121,8 @@ claude plugin install sync-gate@sync-labs
 codex plugin marketplace add sync-labs-team/plugins
 codex plugin add sync-gate@sync-labs
 ```
+
+Then open Codex once and trust the hook in `/hooks`.
 
 The old `sync_gate` catalog (`sync-labs-team/sync_gate`) still works for installs you already made.
 

@@ -172,4 +172,15 @@ fn the_install_texts_use_the_sync_labs_catalog() {
     }
     let install = std::fs::read_to_string(root().join("docs/install.md")).unwrap();
     assert!(install.contains("sync-gate@sync-labs"));
+    for file in ["docs/install.md", "tools/install/install.ps1"] {
+        let text = std::fs::read_to_string(root().join(file)).unwrap();
+        assert!(
+            text.contains("claude plugin uninstall sync-gate@sync-labs"),
+            "{file}"
+        );
+        assert!(
+            text.contains("codex plugin remove sync-gate@sync-labs"),
+            "{file}"
+        );
+    }
 }
