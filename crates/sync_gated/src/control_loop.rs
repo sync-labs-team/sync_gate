@@ -270,9 +270,19 @@ impl<C: Control> Core<C> {
             start_time: sync_gate_probe::start_time(pid).unwrap_or(0),
             data_dir: data_dir.clone(),
         };
+        let mut state = State::new(cfg, cost, Instant::now());
+        if let Some(dir) = &data_dir {
+            let mut log = crate::decision_log::DecisionLog::new(dir.join("decisions.log"));
+            log.append(&format!(
+                "[{} 0s] daemon started: pid {pid}, sync_gated {}",
+                crate::state::wall_time(),
+                env!("CARGO_PKG_VERSION")
+            ));
+            state.log = Some(log);
+        }
         Self {
             daemon,
-            state: Mutex::new(State::new(cfg, cost, Instant::now())),
+            state: Mutex::new(state),
             cv: Condvar::new(),
             resumes_done: Condvar::new(),
             control,

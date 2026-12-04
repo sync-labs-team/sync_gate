@@ -16,6 +16,7 @@ pub mod signature;
 pub mod snapshot;
 pub mod template;
 pub mod update;
+mod utc;
 #[cfg(windows)]
 mod win_sec;
 pub use config::{
@@ -42,6 +43,7 @@ pub use signature::{
 };
 pub use snapshot::{MachineSnapshot, VramSnapshot};
 pub use template::{KeyError, is_template_key, template_key};
+pub use utc::utc;
 
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 

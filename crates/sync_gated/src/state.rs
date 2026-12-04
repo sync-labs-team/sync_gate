@@ -1,8 +1,9 @@
 //! Daemon state behind one `Mutex`: queue, dormant tickets, running jobs, cost model and the
-//! decision log. Everything here is pure bookkeeping; no I/O, no process control.
+//! decision log. Bookkeeping only; the sole I/O is appending decisions to disk. No process control.
 
+use crate::decision_log::DecisionLog;
 use std::collections::{HashMap, HashSet, VecDeque};
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use sync_gate_core::{
     Config, CostModel, DaemonInfo, GuestOf, JobSample, JobSignature, MachineSnapshot, Scheduler,
     StatusReport, Ticket, TicketId,
@@ -10,6 +11,15 @@ use sync_gate_core::{
 use sync_gate_probe::GuestUnit;
 
 const MAX_DECISIONS: usize = 50;
+
+pub(crate) fn wall_time() -> String {
+    sync_gate_core::utc(
+        SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_secs(),
+    )
+}
 
 pub struct QueuedJob {
     /// The scheduler's copy, kept so the ticket can go dormant and come back with its age.
@@ -81,6 +91,7 @@ pub struct State<T> {
     /// The "admission held" decision was already logged for the current pause.
     hold_noted: bool,
     decisions: VecDeque<String>,
+    pub log: Option<DecisionLog>,
     started: Instant,
 }
 
@@ -118,18 +129,22 @@ impl<T> State<T> {
             window: Vec::new(),
             hold_noted: false,
             decisions: VecDeque::new(),
+            log: None,
             started,
         }
     }
 
-    /// Appends to the decision log, prefixed with seconds since daemon start; keeps the last 50.
+    /// Appends with UTC and seconds since daemon start; keeps the last 50 in memory.
     pub fn record(&mut self, now: Instant, msg: impl AsRef<str>) {
         let secs = now.saturating_duration_since(self.started).as_secs();
         if self.decisions.len() == MAX_DECISIONS {
             self.decisions.pop_front();
         }
-        self.decisions
-            .push_back(format!("[{secs}s] {}", msg.as_ref()));
+        let line = format!("[{} {secs}s] {}", wall_time(), msg.as_ref());
+        if let Some(log) = &mut self.log {
+            log.append(&line);
+        }
+        self.decisions.push_back(line);
     }
 
     /// Not-yet-used part of every running job's reservation (the snapshot already holds the used part).
