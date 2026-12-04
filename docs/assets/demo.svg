@@ -1,0 +1,41 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 880 506" width="880" height="506" role="img" aria-labelledby="t d" xml:space="preserve">
+<title id="t">sync_gate: two agents, one machine (condensed demo)</title>
+<desc id="d">Condensed demonstration with excerpts of real output. Two coding agents share one machine. Agent 1 runs cargo build and sync_gate admits it. Agent 2 runs cargo test; the admission budget does not fit a second heavy job, so it waits. sync_gate status shows the build running and the test queued at position 0. Agent 2&#x27;s command exits 75 with queued: ticket 1796346899484. When the build finishes, sync_gate wait 1796346899484 runs the tests. Excerpts of sync_gate 0.3.0 against an isolated daemon, with the compiler and status output trimmed; the project path is replaced by /work/app.</desc>
+<style>
+text{font:13px ui-monospace,SFMono-Regular,Menlo,Consolas,"Liberation Mono",monospace;fill:#F2F2F2;white-space:pre}
+.win{fill:#111111;stroke:#2B2B2B}.pane{fill:#181818}.cover{fill:#181818;transform-box:fill-box;transform-origin:right;transform:scaleX(0)}
+.label{fill:#8C8C8C;font-size:11px;letter-spacing:.04em}.title{fill:#8C8C8C;font-size:12px}
+.p{fill:#E84524}.g{fill:#5FBF6A}.a{fill:#E84524}.d{fill:#A8A8A8}
+.pill{fill:#E84524}.pilltext{fill:#111111;font-size:11px;font-weight:700;text-anchor:middle}
+.cursor{fill:#F2F2F2;animation:blink 1s steps(2,start) infinite}
+@keyframes blink{to{visibility:hidden}}
+@keyframes s2_5{0%,2.5%{opacity:0}3.30%,96%{opacity:1}99%,100%{opacity:0}}@keyframes t1{0%,3.44%{transform:scaleX(1);animation-timing-function:steps(11,end)}7.5%,100%{transform:scaleX(0)}}@keyframes s8_12{0%,8.12%{opacity:0}8.92%,96%{opacity:1}99%,100%{opacity:0}}@keyframes s58_75{0%,58.75%{opacity:0}59.55%,96%{opacity:1}99%,100%{opacity:0}}@keyframes s13_75{0%,13.75%{opacity:0}14.55%,96%{opacity:1}99%,100%{opacity:0}}@keyframes t2{0%,14.69%{transform:scaleX(1);animation-timing-function:steps(10,end)}18.44%,100%{transform:scaleX(0)}}@keyframes s47_5{0%,47.5%{opacity:0}48.30%,96%{opacity:1}99%,100%{opacity:0}}@keyframes s65_0{0%,65.0%{opacity:0}65.80%,96%{opacity:1}99%,100%{opacity:0}}@keyframes t3{0%,65.94%{transform:scaleX(1);animation-timing-function:steps(28,end)}75.31%,100%{transform:scaleX(0)}}@keyframes s74_38{0%,74.38%{opacity:0}75.18%,96%{opacity:1}99%,100%{opacity:0}}@keyframes s76_88{0%,76.88%{opacity:0}77.68%,96%{opacity:1}99%,100%{opacity:0}}@keyframes s78_75{0%,78.75%{opacity:0}79.55%,96%{opacity:1}99%,100%{opacity:0}}@keyframes s80_0{0%,80.0%{opacity:0}80.80%,96%{opacity:1}99%,100%{opacity:0}}@keyframes s27_5{0%,27.5%{opacity:0}28.30%,96%{opacity:1}99%,100%{opacity:0}}@keyframes t4{0%,28.44%{transform:scaleX(1);animation-timing-function:steps(16,end)}34.06%,100%{transform:scaleX(0)}}@keyframes s34_38{0%,34.38%{opacity:0}35.18%,96%{opacity:1}99%,100%{opacity:0}}@keyframes s35_0{0%,35.0%{opacity:0}35.80%,96%{opacity:1}99%,100%{opacity:0}}@keyframes s35_62{0%,35.62%{opacity:0}36.42%,96%{opacity:1}99%,100%{opacity:0}}@keyframes s36_25{0%,36.25%{opacity:0}37.05%,96%{opacity:1}99%,100%{opacity:0}}@keyframes s36_88{0%,36.88%{opacity:0}37.68%,96%{opacity:1}99%,100%{opacity:0}}@keyframes wait{0%,18.12%{opacity:0}18.75%,46.88%{opacity:1}47.50%,100%{opacity:0}}
+@media (prefers-reduced-motion:reduce){*{animation:none!important}.cursor{display:none}}
+</style>
+<rect class="win" x="0.5" y="0.5" width="879" height="505" rx="10"/>
+<circle cx="22" cy="20" r="5" fill="#3A3A3A"/><circle cx="40" cy="20" r="5" fill="#3A3A3A"/><circle cx="58" cy="20" r="5" fill="#E84524"/>
+<text class="title" x="440.0" y="24" text-anchor="middle">sync_gate 0.3.0 · two agents, one machine</text>
+<rect class="pane" x="12" y="44" width="856" height="99" rx="6"/>
+<text class="label" x="24" y="63">agent 1 · session alice</text>
+<g style="animation:s2_5 16.0s linear infinite"><text x="24" y="88"><tspan class="p">app $ </tspan>cargo build</text><rect class="cover" x="71.4" y="74" width="94.8" height="19" style="animation:t1 16.0s linear infinite"/></g>
+<g style="animation:s8_12 16.0s linear infinite"><text x="24" y="107" xml:space="preserve">   <tspan class="g">Compiling</tspan> app v0.1.0 (/work/app)</text></g>
+<g style="animation:s58_75 16.0s linear infinite"><text x="24" y="126" xml:space="preserve">    <tspan class="g">Finished</tspan> `dev` profile [unoptimized + debuginfo] target(s) in 25.44s</text></g>
+<rect class="pane" x="12" y="153" width="856" height="175" rx="6"/>
+<text class="label" x="24" y="172">agent 2 · session bob</text>
+<g style="animation:s13_75 16.0s linear infinite"><text x="24" y="197"><tspan class="p">app $ </tspan>cargo test</text><rect class="cover" x="71.4" y="183" width="86.9" height="19" style="animation:t2 16.0s linear infinite"/></g>
+<g style="animation:s47_5 16.0s linear infinite"><text x="24" y="216" xml:space="preserve"><tspan class="a">queued:</tspan> ticket 1796346899484 — resume with: sync_gate wait 1796346899484</text><rect class="pill" x="558.4" y="203" width="58" height="18" rx="9"/><text class="pilltext" x="587.4" y="216">exit 75</text></g>
+<g style="animation:s65_0 16.0s linear infinite"><text x="24" y="235"><tspan class="p">app $ </tspan>sync_gate wait 1796346899484</text><rect class="cover" x="71.4" y="221" width="229.1" height="19" style="animation:t3 16.0s linear infinite"/></g>
+<g style="animation:s74_38 16.0s linear infinite"><text x="24" y="254" xml:space="preserve">   <tspan class="g">Compiling</tspan> app v0.1.0 (/work/app)</text></g>
+<g style="animation:s76_88 16.0s linear infinite"><text x="24" y="273" xml:space="preserve">    <tspan class="g">Finished</tspan> `test` profile [unoptimized + debuginfo] target(s) in 0.28s</text></g>
+<g style="animation:s78_75 16.0s linear infinite"><text x="24" y="292" xml:space="preserve">test adds ... <tspan class="g">ok</tspan></text></g>
+<g style="animation:s80_0 16.0s linear infinite"><text x="24" y="311" xml:space="preserve">test result: <tspan class="g">ok</tspan>. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s</text></g>
+<g style="animation:wait 16.0s linear infinite"><rect class="cursor" x="24" y="203" width="8" height="16"/></g>
+<rect class="pane" x="12" y="338" width="856" height="156" rx="6"/>
+<text class="label" x="24" y="357">you</text>
+<g style="animation:s27_5 16.0s linear infinite"><text x="24" y="382"><tspan class="p">app $ </tspan>sync_gate status</text><rect class="cover" x="71.4" y="368" width="134.3" height="19" style="animation:t4 16.0s linear infinite"/></g>
+<g style="animation:s34_38 16.0s linear infinite"><text x="24" y="401" xml:space="preserve"><tspan class="d">memory: total 16110 MiB, available 5233 MiB (+0 reclaimable), swap 9986/17061 MiB</tspan></text></g>
+<g style="animation:s35_0 16.0s linear infinite"><text x="24" y="420" xml:space="preserve"><tspan class="d">running:</tspan></text></g>
+<g style="animation:s35_62 16.0s linear infinite"><text x="24" y="439" xml:space="preserve">  #1796346899483 cargo build @ app  peak 29 MiB</text></g>
+<g style="animation:s36_25 16.0s linear infinite"><text x="24" y="458" xml:space="preserve"><tspan class="d">queued:</tspan></text></g>
+<g style="animation:s36_88 16.0s linear infinite"><text x="24" y="477" xml:space="preserve">  #1796346899484 cargo test @ app  position 0</text></g>
+</svg>

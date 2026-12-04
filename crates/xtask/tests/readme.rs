@@ -6,20 +6,42 @@ use std::fs;
 use std::path::PathBuf;
 
 /// (anchor id, English, Portuguese, Spanish): the exact heading of each section.
-const TITLES: [(&str, &str, &str, &str); 7] = [
-    ("install", "Install", "Instalação", "Instalación"),
+const TITLES: [(&str, &str, &str, &str); 11] = [
+    ("why", "Why", "Por que usar", "Por qué usarlo"),
     ("highlights", "Highlights", "Destaques", "Destacados"),
+    ("install", "Install", "Instalação", "Instalación"),
     ("quickstart", "Quickstart", "Início rápido", "Inicio rápido"),
+    ("how", "How it works", "Como funciona", "Cómo funciona"),
     ("agents", "Agents", "Agentes", "Agentes"),
+    ("benchmark", "Benchmark", "Benchmark", "Benchmark"),
     ("limits", "Limits", "Limites", "Límites"),
     ("docs", "Documentation", "Documentação", "Documentación"),
+    (
+        "contributing",
+        "Contributing",
+        "Como contribuir",
+        "Cómo contribuir",
+    ),
     ("license", "License", "Licença", "Licencia"),
 ];
 
-const LANG_LINE: &str = "English | [Português](README.pt-BR.md) | [Español](README.es.md)";
+/// The language line of each file: the other languages are links, the current one is plain text.
+fn lang_line(name: &str) -> &'static str {
+    match name {
+        "README.md" => "English | [Português](README.pt-BR.md) | [Español](README.es.md)",
+        "README.pt-BR.md" => "[English](README.md) | Português | [Español](README.es.md)",
+        _ => "[English](README.md) | [Português](README.pt-BR.md) | Español",
+    }
+}
 const FILES: [&str; 3] = ["README.md", "README.pt-BR.md", "README.es.md"];
 const BENCH_OPEN: &str = "<!-- bench -->";
 const BENCH_CLOSE: &str = "<!-- /bench -->";
+/// The title and the language line sit in the centered header, within its first lines.
+const HEADER_LINES: usize = 12;
+/// A little above the current READMEs (224 lines; 1136 words of English prose): room for a fix,
+/// not for a new section. Raise them on purpose, in the same change that needs it.
+const MAX_LINES: usize = 240;
+const MAX_WORDS: usize = 1145;
 
 fn root() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..")
@@ -101,27 +123,95 @@ fn outside_code(text: &str) -> String {
     out
 }
 
-/// Relative link and image targets: every `](target)` that is not a URL or a same-page anchor.
-fn local_targets(text: &str) -> BTreeSet<String> {
+/// Relative link and image targets, in Markdown (`](target)`) and in HTML (`src="..."`,
+/// `href="..."`), that are not a URL or a same-page anchor, outside the language line (which
+/// differs by file). The flag is true for an image (`src`).
+fn local_targets(text: &str) -> BTreeSet<(bool, String)> {
     let mut set = BTreeSet::new();
-    for part in outside_code(text).split("](").skip(1) {
-        if let Some(end) = part.find(')') {
-            let t = &part[..end];
-            if !t.starts_with("http") && !t.starts_with('#') && !t.starts_with("mailto:") {
-                set.insert(t.to_string());
+    // The language line (`English | [Português](README.pt-BR.md)`) differs by file: drop it.
+    let text: String = outside_code(text)
+        .lines()
+        .filter(|l| !l.starts_with("English |") && !l.starts_with("[English](README.md) |"))
+        .collect::<Vec<_>>()
+        .join("\n");
+    for (open, close, image) in [
+        ("](", ')', false),
+        ("src=\"", '"', true),
+        ("href=\"", '"', false),
+    ] {
+        for part in text.split(open).skip(1) {
+            if let Some(end) = part.find(close) {
+                let t = &part[..end];
+                if !t.starts_with("http") && !t.starts_with('#') && !t.starts_with("mailto:") {
+                    set.insert((image, t.to_string()));
+                }
             }
         }
     }
     set
 }
 
+/// Words a reader reads: outside code blocks, without HTML tags and comments (badges, image
+/// attributes) and without the targets of Markdown links. Inline code stays: `<name>` is text.
+fn prose_words(text: &str) -> usize {
+    let chars: Vec<char> = outside_code(text).chars().collect();
+    let mut plain = String::new();
+    let (mut in_tag, mut in_code) = (false, false);
+    for (i, &c) in chars.iter().enumerate() {
+        let tag_start = !in_code
+            && c == '<'
+            && chars
+                .get(i + 1)
+                .is_some_and(|n| n.is_ascii_alphabetic() || *n == '/' || *n == '!');
+        match c {
+            _ if tag_start => in_tag = true,
+            '>' if in_tag => in_tag = false,
+            '`' if !in_tag => {
+                in_code = !in_code;
+                plain.push(c);
+            }
+            _ if !in_tag => plain.push(c),
+            _ => {}
+        }
+    }
+    plain
+        .split("](")
+        .enumerate()
+        .map(|(i, part)| match part.find(')') {
+            Some(end) if i > 0 => &part[end + 1..],
+            _ => part,
+        })
+        .flat_map(str::split_whitespace)
+        .filter(|w| w.chars().any(char::is_alphanumeric))
+        .count()
+}
+
+#[test]
+fn prose_words_keeps_inline_code_and_drops_real_tags() {
+    assert_eq!(prose_words("run `a <name>` now"), 4);
+    assert_eq!(
+        prose_words(
+            "<b>one</b> <!-- two --> three
+<img src=\"x\" />"
+        ),
+        2
+    );
+    assert_eq!(prose_words("a < b and c"), 4);
+}
+
 #[test]
 fn readmes_exist_and_start_the_same_way() {
     for (name, t) in readmes() {
-        assert_eq!(t.lines().next(), Some("# sync_gate"), "{name}: line 1");
+        let header: Vec<&str> = t.lines().take(HEADER_LINES).collect();
+        assert_eq!(
+            header.iter().find(|l| l.starts_with('#')),
+            Some(&"# sync_gate"),
+            "{name}: the first heading must be `# sync_gate`, within the first {HEADER_LINES} lines"
+        );
+        let want = lang_line(name);
         assert!(
-            t.lines().take(6).any(|l| l == LANG_LINE),
-            "{name}: the language line is missing or different from `{LANG_LINE}`"
+            header.contains(&want),
+            "{name}: the language line is missing or different from `{want}`"
         );
     }
 }
@@ -206,7 +296,7 @@ fn same_links_and_images() {
     let all = readmes();
     let first = local_targets(&all[0].1);
     assert!(
-        first.contains("docs/install.md"),
+        first.contains(&(false, "docs/install.md".to_string())),
         "README.md must link docs/install.md"
     );
     for (name, t) in &all[1..] {
@@ -216,21 +306,34 @@ fn same_links_and_images() {
             "{name}: relative links or images differ from README.md"
         );
     }
+    // An image must be a file; a link may also be a folder. Anchors (`#...`) are not checked.
+    for (image, target) in &first {
+        let path = root().join(target.split('#').next().unwrap_or(target));
+        let ok = if *image {
+            path.is_file()
+        } else {
+            path.exists()
+        };
+        assert!(
+            ok,
+            "README.md: {target} does not exist (or an image is not a file)"
+        );
+    }
 }
 
 #[test]
 fn size_limits() {
     let all = readmes();
     for (name, t) in &all {
-        assert!(t.lines().count() <= 150, "{name}: more than 150 lines");
+        assert!(
+            t.lines().count() <= MAX_LINES,
+            "{name}: more than {MAX_LINES} lines"
+        );
     }
-    let words = outside_code(&all[0].1)
-        .split_whitespace()
-        .filter(|w| w.chars().any(char::is_alphanumeric))
-        .count();
+    let words = prose_words(&all[0].1);
     assert!(
-        words <= 600,
-        "README.md: {words} words outside code blocks (max 600)"
+        words <= MAX_WORDS,
+        "README.md: {words} words of prose (max {MAX_WORDS})"
     );
 }
 
