@@ -1,7 +1,7 @@
 # Install guide
 
 The installer never asks for administrator rights and writes only to folders and settings of your
-own account. Files come from the GitHub release (on Linux, when there is no ready binary, the installer builds with `cargo install`), over HTTPS, and are checked against `SHA256SUMS`
+own account. Files come from the GitHub release (when the release has no ready binary for the system, the installer builds with `cargo install`; today that is macOS), over HTTPS, and are checked against `SHA256SUMS`
 before anything is changed.
 
 | System | Install or update | Uninstall |
@@ -55,8 +55,9 @@ Install and uninstall are serialized per home directory with the lock file `~/.s
 The installer needs `flock` or Perl with `flock` support to acquire it. The file stays in place between
 runs. The operating system releases the lock once the installer and its active commands exit.
 
-A Linux machine with no prebuilt file for its architecture builds the release with `cargo`
-(it needs Rust); the installer says so before it starts.
+The release publishes prebuilt files for Windows and Linux only. A machine with no prebuilt file for its
+system and architecture, macOS included, builds the release with `cargo` (it needs Rust); the installer
+says so before it starts. The macOS path has not been run yet.
 
 ## Update
 
@@ -281,7 +282,7 @@ irm https://gate.synclabs.team/install.ps1 | iex
 
 Older builds of Windows 10 were not verified.
 
-## Shared MCP servers
+## Shared MCP servers: breaking changes and protocol behavior
 
 - **Breaking for configs:** in `[mcp.<name>]`, `cwd` must be `"inherit"` or an absolute path (on Windows, `/x` is not absolute), and `env`/`env_from` names must be valid variable names. A config with a relative `cwd` no longer loads.
 - **Breaking for clients:** errors the hub and the relay make themselves now use `-31000` (hub error) and `-31001` (timed out) instead of `-32000` and `-32001`, a legacy range that MCP 2026-07-28 tells new implementations not to use. Errors from the MCP server itself pass unchanged; a server may use these numbers too, so they do not prove where an error came from.
