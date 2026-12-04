@@ -50,7 +50,7 @@ Builds, tests, installs and `docker build` queue until the memory budget allows.
 
 ### Exit 75, not a frozen agent
 
-A command still queued after `max_wait_secs` (90 s by default) exits 75 with `queued: ticket N`, and nothing ran. `sync_gate wait N` runs it with your shell's environment, not the queuing one's. In the `mxc` and `unelevated` sandbox modes, run the command again ([sandbox](docs/sandbox.md)).
+A command still queued after `max_wait_secs` (90 s by default) exits 75 and nothing ran. Normally it prints `queued: ticket N`, and `sync_gate wait N` runs it with your shell's environment, not the queuing one's. In the `mxc` and `unelevated` sandbox modes there is no ticket to resume: it prints `still queued; this sandbox cannot resume a ticket later, so it was given back: run the command again`, and you run the command again ([sandbox](docs/sandbox.md)).
 
 [Docs →](plugin/skills/sync_gate/SKILL.md#exit-codes)
 
@@ -139,8 +139,9 @@ flowchart LR
     D -- "yes" --> R
     D -- "no" --> Q["queue"]
     Q -- "memory frees up" --> R
-    Q -- "max_wait_secs" --> E["exit 75: queued: ticket N"]
-    E --> W["sync_gate wait N"] --> Q
+    Q -- "max_wait_secs" --> E["exit 75"]
+    E -- "resumable ticket: queued: ticket N" --> W["sync_gate wait N"] --> Q
+    E -- "sandbox mxc/unelevated" --> G["run the command again"]
 ```
 
 The installer puts shortcuts for heavy programs (`cargo`, `npm`, `pnpm`, `docker`, `pytest` and others) at the front of your `PATH`. A heavy command goes to the daemon, which admits it when its expected peak fits in the admission budget. The estimate starts from an initial value and is refined by the history of the command's cost key (program, first words and folder name). A ticket that has waited too long gets the next free memory, so a big build does not wait forever; that can exceed the budget, so the queue lowers memory pressure without an absolute guarantee. Where the shortcuts do not reach, `sync_gate run -- <command>` does the same.

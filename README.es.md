@@ -50,7 +50,7 @@ Builds, pruebas, instalaciones y `docker build` esperan en la cola hasta que el 
 
 ### Código 75 en vez de un agente colgado
 
-Un comando que sigue en la cola después de `max_wait_secs` (90 s por defecto) sale con 75 y `queued: ticket N`, sin haber ejecutado nada. `sync_gate wait N` lo ejecuta con el entorno del shell que lo llama, no el original. En los modos de sandbox `mxc` y `unelevated`, ejecuta el comando de nuevo ([sandbox](docs/sandbox.md)).
+Un comando que sigue en la cola después de `max_wait_secs` (90 s por defecto) sale con 75, sin haber ejecutado nada. Normalmente imprime `queued: ticket N`, y `sync_gate wait N` lo ejecuta con el entorno del shell que lo llama, no el original. En los modos de sandbox `mxc` y `unelevated` no hay ticket que retomar: imprime `still queued; this sandbox cannot resume a ticket later, so it was given back: run the command again`, y ejecutas el comando de nuevo ([sandbox](docs/sandbox.md)).
 
 [Documentación →](plugin/skills/sync_gate/SKILL.md#exit-codes)
 
@@ -139,8 +139,9 @@ flowchart LR
     D -- "yes" --> R
     D -- "no" --> Q["queue"]
     Q -- "memory frees up" --> R
-    Q -- "max_wait_secs" --> E["exit 75: queued: ticket N"]
-    E --> W["sync_gate wait N"] --> Q
+    Q -- "max_wait_secs" --> E["exit 75"]
+    E -- "resumable ticket: queued: ticket N" --> W["sync_gate wait N"] --> Q
+    E -- "sandbox mxc/unelevated" --> G["run the command again"]
 ```
 
 El instalador pone atajos para los programas pesados (`cargo`, `npm`, `pnpm`, `docker`, `pytest` y otros) al principio de tu `PATH`. Un comando pesado va al daemon, que lo admite cuando su pico esperado cabe en el presupuesto de admisión. La estimación parte de un valor inicial y se afina con el historial de la clave de costo del comando (programa, primeras palabras y nombre de la carpeta). Un ticket que esperó demasiado se queda con la próxima memoria que se libere, para que una compilación grande no espere para siempre; eso puede superar el presupuesto, así que la cola reduce la presión sobre la memoria, sin garantía absoluta. Donde los atajos no llegan, `sync_gate run -- <comando>` hace lo mismo.

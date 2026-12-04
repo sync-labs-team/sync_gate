@@ -50,7 +50,7 @@ Builds, testes, instalações e `docker build` esperam na fila até o orçamento
 
 ### Código 75 em vez de agente travado
 
-Um comando que continua na fila depois de `max_wait_secs` (90 s por padrão) sai com 75 e `queued: ticket N`, sem ter rodado nada. `sync_gate wait N` o executa com o ambiente do shell que o chama, não o original. Nos modos de sandbox `mxc` e `unelevated`, rode o comando de novo ([sandbox](docs/sandbox.md)).
+Um comando que continua na fila depois de `max_wait_secs` (90 s por padrão) sai com 75, sem ter rodado nada. Normalmente imprime `queued: ticket N`, e `sync_gate wait N` o executa com o ambiente do shell que o chama, não o original. Nos modos de sandbox `mxc` e `unelevated` não há ticket para retomar: imprime `still queued; this sandbox cannot resume a ticket later, so it was given back: run the command again`, e você roda o comando de novo ([sandbox](docs/sandbox.md)).
 
 [Documentação →](plugin/skills/sync_gate/SKILL.md#exit-codes)
 
@@ -139,8 +139,9 @@ flowchart LR
     D -- "yes" --> R
     D -- "no" --> Q["queue"]
     Q -- "memory frees up" --> R
-    Q -- "max_wait_secs" --> E["exit 75: queued: ticket N"]
-    E --> W["sync_gate wait N"] --> Q
+    Q -- "max_wait_secs" --> E["exit 75"]
+    E -- "resumable ticket: queued: ticket N" --> W["sync_gate wait N"] --> Q
+    E -- "sandbox mxc/unelevated" --> G["run the command again"]
 ```
 
 O instalador põe atalhos para os programas pesados (`cargo`, `npm`, `pnpm`, `docker`, `pytest` e outros) no começo do seu `PATH`. Um comando pesado vai para o daemon, que o admite quando o pico esperado cabe no orçamento de admissão. A estimativa começa num valor inicial e é refinada pelo histórico da chave de custo do comando (programa, primeiras palavras e nome da pasta). Um ticket que esperou demais fica com a próxima memória que liberar, para um build grande não ficar esperando para sempre; isso pode passar do orçamento, então a fila reduz a pressão sobre a memória, sem garantia absoluta. Onde os atalhos não chegam, `sync_gate run -- <comando>` faz o mesmo.

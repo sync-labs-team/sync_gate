@@ -41,7 +41,7 @@ const HEADER_LINES: usize = 12;
 /// A little above the current READMEs (223 lines; 1105 words of English prose): room for a fix,
 /// not for a new section. Raise them on purpose, in the same change that needs it.
 const MAX_LINES: usize = 240;
-const MAX_WORDS: usize = 1115;
+const MAX_WORDS: usize = 1145;
 
 fn root() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..")
@@ -124,11 +124,16 @@ fn outside_code(text: &str) -> String {
 }
 
 /// Relative link and image targets, in Markdown (`](target)`) and in HTML (`src="..."`,
-/// `href="..."`), that are not a URL, a same-page anchor or the language line (`README*`, which
+/// `href="..."`), that are not a URL or a same-page anchor, outside the language line (which
 /// differs by file). The flag is true for an image (`src`).
 fn local_targets(text: &str) -> BTreeSet<(bool, String)> {
     let mut set = BTreeSet::new();
-    let text = outside_code(text);
+    // The language line (`English | [Português](README.pt-BR.md)`) differs by file: drop it.
+    let text: String = outside_code(text)
+        .lines()
+        .filter(|l| !l.starts_with("English |") && !l.starts_with("[English](README.md) |"))
+        .collect::<Vec<_>>()
+        .join("\n");
     for (open, close, image) in [
         ("](", ')', false),
         ("src=\"", '"', true),
@@ -137,11 +142,7 @@ fn local_targets(text: &str) -> BTreeSet<(bool, String)> {
         for part in text.split(open).skip(1) {
             if let Some(end) = part.find(close) {
                 let t = &part[..end];
-                if !t.starts_with("http")
-                    && !t.starts_with("README")
-                    && !t.starts_with('#')
-                    && !t.starts_with("mailto:")
-                {
+                if !t.starts_with("http") && !t.starts_with('#') && !t.starts_with("mailto:") {
                     set.insert((image, t.to_string()));
                 }
             }
