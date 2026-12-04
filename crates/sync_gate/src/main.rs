@@ -37,6 +37,8 @@ enum Cmd {
     },
     /// Show memory, running jobs, the queue and recent decisions.
     Status,
+    /// Print the current job's completed pause milliseconds; exit 1 if unavailable.
+    PauseTime,
     /// MCP servers shared through the daemon's hub.
     Mcp {
         #[command(subcommand)]
@@ -206,6 +208,7 @@ fn main() {
         }
         Cmd::Wait { id, max_wait } => runner::wait(id, max_wait),
         Cmd::Status => runner::status(),
+        Cmd::PauseTime => runner::pause_time(),
         Cmd::Mcp {
             cmd: McpCmd::Connect { server },
         } => {

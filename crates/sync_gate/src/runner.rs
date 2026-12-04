@@ -1401,6 +1401,24 @@ pub fn status() -> i32 {
     }
 }
 
+/// Read this job's completed scheduler pause intervals, using the ordinary status request.
+pub fn pause_time() -> i32 {
+    let id = std::env::var("SYNC_GATE_JOB")
+        .ok()
+        .and_then(|v| v.parse::<TicketId>().ok());
+    if let Some(id) = id
+        && let Ok(Response::Status(s)) = call_at(&socket(), &Request::Status)
+        && s.running.iter().any(|r| r.0 == id)
+        && !s.paused.contains(&id)
+        && let Some(ms) = s.completed_pause_ms.get(&id)
+    {
+        println!("{ms}");
+        return 0;
+    }
+    eprintln!("sync_gate: pause time unavailable");
+    1
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1501,6 +1519,7 @@ mod tests {
             running: Vec::new(),
             queued: Vec::new(),
             paused: Vec::new(),
+            completed_pause_ms: Default::default(),
             decisions: Vec::new(),
             mcp: Vec::new(),
             services: Vec::new(),

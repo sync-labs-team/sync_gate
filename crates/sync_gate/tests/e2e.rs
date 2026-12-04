@@ -406,6 +406,41 @@ fn daemon_down_runs_directly() {
 }
 
 #[test]
+fn pause_time_inside_an_admitted_job_prints_known_zero() {
+    let env = Env::new();
+    let (cfg, m) = one_job();
+    let d = env.start(cfg, m, OsControl);
+    let out = env
+        .cli(
+            &["run", "--", env!("CARGO_BIN_EXE_sync_gate"), "pause-time"],
+            None,
+        )
+        .stdout(Stdio::piped())
+        .output()
+        .unwrap();
+    d.shutdown();
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert_eq!(String::from_utf8_lossy(&out.stdout).trim(), "0");
+}
+
+#[test]
+fn pause_time_outside_a_job_is_unavailable() {
+    let env = Env::new();
+    let out = env
+        .cli(&["pause-time"], None)
+        .stdout(Stdio::piped())
+        .output()
+        .unwrap();
+    assert!(!out.status.success());
+    assert!(out.stdout.is_empty());
+    assert!(String::from_utf8_lossy(&out.stderr).contains("pause time unavailable"));
+}
+
+#[test]
 fn exit_code_is_preserved() {
     let env = Env::new();
     let (cfg, m) = one_job();

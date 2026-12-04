@@ -41,6 +41,8 @@ pub struct RunningJob<T> {
     pub admitted_at: Instant,
     /// Set from the pause until a resume fully succeeds.
     pub paused_since: Option<Instant>,
+    /// Sum of completed scheduler pause intervals; cleared only when the job leaves running.
+    pub completed_pause: Duration,
     /// What must still be resumed. Taken out while a resume is in flight.
     pub token: Option<T>,
     /// The last resume failed for some units; retry them on the next tick.
@@ -216,6 +218,7 @@ impl<T> State<T> {
                     peak: 0,
                     admitted_at: now,
                     paused_since: None,
+                    completed_pause: Duration::ZERO,
                     token: None,
                     retry: false,
                     resumed_at: None,
@@ -288,6 +291,14 @@ impl<T> State<T> {
             .map(|(&id, j)| (id, j.sig.key.clone(), j.peak))
             .collect();
         running.sort_by_key(|r| r.0);
+        // Use the already-filtered rows so pause totals have exactly the same visibility.
+        let completed_pause_ms = running
+            .iter()
+            .map(|(id, _, _)| {
+                let ms = self.running[id].completed_pause.as_millis();
+                (*id, u64::try_from(ms).unwrap_or(u64::MAX))
+            })
+            .collect();
         let mut queued: Vec<_> = self
             .queued
             .iter()
@@ -310,6 +321,7 @@ impl<T> State<T> {
             running,
             queued,
             paused,
+            completed_pause_ms,
             decisions: match viewer {
                 None => self.decisions.iter().cloned().collect(),
                 Some(_) => Vec::new(),

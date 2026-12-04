@@ -35,10 +35,61 @@ fn report() -> StatusReport {
         running: vec![(1, "cargo build".into(), 10)],
         queued: vec![],
         paused: vec![],
+        completed_pause_ms: Default::default(),
         decisions: vec!["ok".into()],
         mcp: vec![],
         daemon: sync_gate_core::DaemonInfo::default(),
         services: vec![],
+    }
+}
+
+#[test]
+fn pause_time_distinguishes_known_totals_from_unavailable_status() {
+    use std::process::Command;
+
+    let name = test_name();
+    for (running, paused, totals, expected) in [
+        (true, false, serde_json::json!({"1": 1234}), Some("1234")),
+        (true, true, serde_json::json!({"1": 1234}), None),
+        (true, false, serde_json::json!({}), None),
+        (false, false, serde_json::json!({}), None),
+        (false, false, serde_json::json!({"1": 1234}), None),
+    ] {
+        // Simulated status of the current job, including old/empty replies.
+        let mut s = report();
+        if !running {
+            s.running.clear();
+        }
+        if paused {
+            s.paused.push(1);
+        }
+        let mut wire = serde_json::to_value(s).unwrap();
+        wire["completed_pause_ms"] = totals;
+        let reply: StatusReport = serde_json::from_value(wire).unwrap();
+        let server = sync_gated::ipc::serve(&name, move |req| {
+            assert_eq!(req, Request::Status);
+            Response::Status(reply.clone())
+        })
+        .unwrap();
+        let out = Command::new(env!("CARGO_BIN_EXE_sync_gate"))
+            .arg("pause-time")
+            .env("SYNC_GATE_SOCKET", &name)
+            .env("SYNC_GATE_JOB", "1")
+            .output()
+            .unwrap();
+        server.shutdown();
+        if let Some(ms) = expected {
+            assert!(
+                out.status.success(),
+                "{}",
+                String::from_utf8_lossy(&out.stderr)
+            );
+            assert_eq!(String::from_utf8_lossy(&out.stdout).trim(), ms);
+        } else {
+            assert!(!out.status.success());
+            assert!(out.stdout.is_empty());
+            assert!(String::from_utf8_lossy(&out.stderr).contains("pause time unavailable"));
+        }
     }
 }
 
