@@ -104,3 +104,38 @@ and what happened.
 - **Unsigned binaries.** The release binaries are not code-signed. Check them against `SHA256SUMS`.
   The installer changes only what belongs to the user. The list is in
   [`docs/install.md`](docs/install.md).
+
+## Proof with a second account (Windows)
+
+`crates/sync_gate/tests/xuser_second_account.rs` checks the pipe rule above against an ordinary
+second local account (a standard user with its own profile, not a sandbox account), started with
+its password through `CreateProcessWithLogonW`. With a test daemon of yours running, that account:
+
+- cannot open your control pipe or your MCP hub pipe (access denied), while a name nobody serves is
+  "not found" to it;
+- running `sync_gate status` or `sync_gate run` against your pipe gets one line ("access to the
+  daemon pipe was denied ... continuing without queue"), and its command runs directly; your
+  daemon records nothing of it;
+- can neither list nor write your data folder.
+
+And when that account serves a pipe name first, your daemon does not start on it, and your
+`sync_gate` sends it nothing: it prints "daemon pipe is not owned by this user; continuing without
+queue" and runs directly.
+
+The test is `#[ignore]` and needs the account. Build it unelevated, then run the script from an
+administrator PowerShell. It copies the test binary, `sync_gate.exe` and its helper scripts into a
+new folder only administrators can change and runs them only from there; creates the account,
+marked by its comment, with a random password kept in a new folder only you can open (its
+permissions checked before the password is written); runs the test; and always stops the
+account's processes, removes its profile, then deletes the account, the password and the copies.
+The state of a run stays in the administrators-only folder until all of that is checked gone, and
+`-CleanupOnly` finishes an interrupted run; it never deletes an account without the test's mark.
+
+```
+cargo test -p sync_gate --test xuser_second_account --locked --no-run
+& "$env:SystemRoot\System32\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -ExecutionPolicy Bypass `
+  -File crates\sync_gate\tests\xuser\second-account.ps1 -TestExe <xuser_second_account-*.exe> -Log <file>
+```
+
+Run from an administrator PowerShell, the test daemon is elevated, so the checks hold against an
+elevated daemon too.
