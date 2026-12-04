@@ -66,6 +66,10 @@ impl Scratch {
         } else {
             std::env::temp_dir()
         };
+        // Paths handed out in this process: parallel tests may share a tag, and the same path
+        // would let one test wipe or write into another's folder (#41). Never released.
+        static CLAIMED: Mutex<BTreeSet<PathBuf>> = Mutex::new(BTreeSet::new());
+        let mut claimed = CLAIMED.lock().unwrap_or_else(|e| e.into_inner());
         // A leftover folder that still holds a `postmaster.pid` may belong to a live server.
         let dir = (0..)
             .map(|n| {
@@ -79,8 +83,10 @@ impl Scratch {
                     std::process::id()
                 ))
             })
-            .find(|d| !has_pidfile(d))
+            .find(|d| !claimed.contains(d) && !has_pidfile(d))
             .unwrap();
+        claimed.insert(dir.clone());
+        drop(claimed);
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         let dir = canonical(&dir).unwrap();
