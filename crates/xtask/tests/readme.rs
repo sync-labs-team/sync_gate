@@ -6,13 +6,22 @@ use std::fs;
 use std::path::PathBuf;
 
 /// (anchor id, English, Portuguese, Spanish): the exact heading of each section.
-const TITLES: [(&str, &str, &str, &str); 7] = [
-    ("install", "Install", "Instalação", "Instalación"),
+const TITLES: [(&str, &str, &str, &str); 11] = [
+    ("why", "Why", "Por que usar", "Por qué usarlo"),
     ("highlights", "Highlights", "Destaques", "Destacados"),
+    ("install", "Install", "Instalação", "Instalación"),
     ("quickstart", "Quickstart", "Início rápido", "Inicio rápido"),
+    ("how", "How it works", "Como funciona", "Cómo funciona"),
     ("agents", "Agents", "Agentes", "Agentes"),
+    ("benchmark", "Benchmark", "Benchmark", "Benchmark"),
     ("limits", "Limits", "Limites", "Límites"),
     ("docs", "Documentation", "Documentação", "Documentación"),
+    (
+        "contributing",
+        "Contributing",
+        "Como contribuir",
+        "Cómo contribuir",
+    ),
     ("license", "License", "Licença", "Licencia"),
 ];
 
@@ -20,6 +29,12 @@ const LANG_LINE: &str = "English | [Português](README.pt-BR.md) | [Español](RE
 const FILES: [&str; 3] = ["README.md", "README.pt-BR.md", "README.es.md"];
 const BENCH_OPEN: &str = "<!-- bench -->";
 const BENCH_CLOSE: &str = "<!-- /bench -->";
+/// The title and the language line sit in the centered header, within its first lines.
+const HEADER_LINES: usize = 12;
+/// A little above the current READMEs (223 lines; 1034 words of English prose): room for a fix,
+/// not for a new section. Raise them on purpose, in the same change that needs it.
+const MAX_LINES: usize = 240;
+const MAX_WORDS: usize = 1100;
 
 fn root() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..")
@@ -101,26 +116,60 @@ fn outside_code(text: &str) -> String {
     out
 }
 
-/// Relative link and image targets: every `](target)` that is not a URL or a same-page anchor.
+/// Relative link and image targets, in Markdown (`](target)`) and in HTML (`src="..."`,
+/// `href="..."`), that are not a URL or a same-page anchor.
 fn local_targets(text: &str) -> BTreeSet<String> {
     let mut set = BTreeSet::new();
-    for part in outside_code(text).split("](").skip(1) {
-        if let Some(end) = part.find(')') {
-            let t = &part[..end];
-            if !t.starts_with("http") && !t.starts_with('#') && !t.starts_with("mailto:") {
-                set.insert(t.to_string());
+    let text = outside_code(text);
+    for (open, close) in [("](", ')'), ("src=\"", '"'), ("href=\"", '"')] {
+        for part in text.split(open).skip(1) {
+            if let Some(end) = part.find(close) {
+                let t = &part[..end];
+                if !t.starts_with("http") && !t.starts_with('#') && !t.starts_with("mailto:") {
+                    set.insert(t.to_string());
+                }
             }
         }
     }
     set
 }
 
+/// Words a reader reads: outside code blocks, without HTML tags and comments (badges, image
+/// attributes) and without the targets of Markdown links.
+fn prose_words(text: &str) -> usize {
+    let mut plain = String::new();
+    let mut in_tag = false;
+    for c in outside_code(text).chars() {
+        match c {
+            '<' => in_tag = true,
+            '>' if in_tag => in_tag = false,
+            _ if !in_tag => plain.push(c),
+            _ => {}
+        }
+    }
+    plain
+        .split("](")
+        .enumerate()
+        .map(|(i, part)| match part.find(')') {
+            Some(end) if i > 0 => &part[end + 1..],
+            _ => part,
+        })
+        .flat_map(str::split_whitespace)
+        .filter(|w| w.chars().any(char::is_alphanumeric))
+        .count()
+}
+
 #[test]
 fn readmes_exist_and_start_the_same_way() {
     for (name, t) in readmes() {
-        assert_eq!(t.lines().next(), Some("# sync_gate"), "{name}: line 1");
+        let header: Vec<&str> = t.lines().take(HEADER_LINES).collect();
+        assert_eq!(
+            header.iter().find(|l| l.starts_with('#')),
+            Some(&"# sync_gate"),
+            "{name}: the first heading must be `# sync_gate`, within the first {HEADER_LINES} lines"
+        );
         assert!(
-            t.lines().take(6).any(|l| l == LANG_LINE),
+            header.contains(&LANG_LINE),
             "{name}: the language line is missing or different from `{LANG_LINE}`"
         );
     }
@@ -216,21 +265,28 @@ fn same_links_and_images() {
             "{name}: relative links or images differ from README.md"
         );
     }
+    for target in &first {
+        let path = target.split('#').next().unwrap_or(target);
+        assert!(
+            root().join(path).exists(),
+            "README.md: {target} does not exist"
+        );
+    }
 }
 
 #[test]
 fn size_limits() {
     let all = readmes();
     for (name, t) in &all {
-        assert!(t.lines().count() <= 150, "{name}: more than 150 lines");
+        assert!(
+            t.lines().count() <= MAX_LINES,
+            "{name}: more than {MAX_LINES} lines"
+        );
     }
-    let words = outside_code(&all[0].1)
-        .split_whitespace()
-        .filter(|w| w.chars().any(char::is_alphanumeric))
-        .count();
+    let words = prose_words(&all[0].1);
     assert!(
-        words <= 600,
-        "README.md: {words} words outside code blocks (max 600)"
+        words <= MAX_WORDS,
+        "README.md: {words} words of prose (max {MAX_WORDS})"
     );
 }
 
