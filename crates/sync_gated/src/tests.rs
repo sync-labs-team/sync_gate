@@ -924,6 +924,81 @@ fn failed_resume_keeps_job_paused_and_retries_next_tick() {
 }
 
 #[test]
+fn completed_pause_ms_counts_successful_resumes_once_across_retries_and_cycles() {
+    let (c, ctl) = core(Config::default());
+    let t0 = Instant::now();
+    let mut m = FakeMeasure::default();
+    let a = one_paused(&c, &mut m, t0);
+    let ms = || {
+        let s = status_as(&c, Caller::Owner);
+        serde_json::to_value(s).unwrap()["completed_pause_ms"][a.to_string()].as_u64()
+    };
+    assert_eq!(ms(), Some(0));
+    ctl.fail_next_resumes(1);
+    m.snap = free(8 * GIB);
+    c.tick(&mut m, t0 + Duration::from_secs(1));
+    assert_eq!(paused_ids(&c), vec![a]);
+    assert_eq!(ms(), Some(0));
+    c.tick(&mut m, t0 + Duration::from_millis(1500));
+    assert_eq!(ms(), Some(1500));
+    assert!(paused_ids(&c).is_empty());
+    c.tick(&mut m, t0 + Duration::from_secs(2));
+    assert_eq!(ms(), Some(1500));
+
+    c.pause_for_test(a, t0 + Duration::from_secs(10));
+    assert_eq!(ms(), Some(1500));
+    c.tick(&mut m, t0 + Duration::from_millis(12500));
+    assert_eq!(ms(), Some(4000));
+
+    c.handle(
+        Request::Finished {
+            id: a,
+            peak_rss: 0,
+            exit_code: Some(0),
+        },
+        t0 + Duration::from_secs(13),
+    );
+    assert_eq!(ms(), None);
+    let (restarted, _) = core(Config::default());
+    let s = status_as(&restarted, Caller::Owner);
+    assert!(serde_json::to_value(s).unwrap()["completed_pause_ms"][a.to_string()].is_null());
+}
+
+#[test]
+fn completed_pause_ms_is_filtered_with_running_status() {
+    let (c, _) = core(Config::default());
+    let now = Instant::now();
+    let mut m = FakeMeasure {
+        snap: free(15 * GIB),
+        ..FakeMeasure::default()
+    };
+    c.tick(&mut m, now);
+    let owner = admitted(&acquire(&c, "cargo build", now));
+    let g1 = ac(1);
+    let g2 = ac(2);
+    let a = (1, "@appcontainer", g1.as_str());
+    let b = (1, "@appcontainer", g2.as_str());
+    let first = admitted(&guest_acquire(&c, a, now));
+    let second = admitted(&guest_acquire(&c, b, now));
+    for (caller, expected) in [
+        (Caller::Owner, vec![owner, first, second]),
+        (as_guest(a.0, a.1, a.2), vec![first]),
+        (as_guest(b.0, b.1, b.2), vec![second]),
+    ] {
+        let s = status_as(&c, caller);
+        assert_eq!(s.running.iter().map(|r| r.0).collect::<Vec<_>>(), expected);
+        let mut want = serde_json::Map::new();
+        for id in expected {
+            want.insert(id.to_string(), serde_json::json!(0));
+        }
+        assert_eq!(
+            serde_json::to_value(s).unwrap()["completed_pause_ms"],
+            serde_json::Value::Object(want)
+        );
+    }
+}
+
+#[test]
 fn paused_token_is_resumed_on_finished_cancel_and_gone() {
     for how in ["finished", "gone"] {
         let (c, ctl) = core(Config::default());
@@ -2915,6 +2990,7 @@ fn guest_matrix_each_caller_touches_only_its_own() {
             running: Vec::new(),
             queued: vec![(t, format!("[guest {}] cargo test @ site", who.1), pos)],
             paused: Vec::new(),
+            completed_pause_ms: Default::default(),
             decisions: Vec::new(),
             mcp: Vec::new(),
             daemon: daemon.clone(),
@@ -3894,6 +3970,7 @@ fn live_tickets_are_queued_running_and_just_dormant() {
             peak: 0,
             admitted_at: t0,
             paused_since: None,
+            completed_pause: Duration::ZERO,
             token: None,
             retry: false,
             resumed_at: None,

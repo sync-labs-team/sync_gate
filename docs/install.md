@@ -268,6 +268,24 @@ them). When a limit cuts a session, its relay runs the server itself, as when th
   from time spent executing. The log is best-effort and rotates, so a missing entry does not
   prove that the job was never paused. It is not a reliable per-job notification or deadline
   extension mechanism.
+  A harness inside an admitted job can also call `sync_gate pause-time` to read the cumulative
+  milliseconds of scheduler pauses that have fully resumed for that ticket. On success (exit 0)
+  stdout is a single integer; `0` means no completed pause has been counted. A harness can take
+  a baseline before starting a timer, then subtract the increase in this counter from elapsed
+  time. Use only the difference between successful reads for the same admission, not the entire
+  cumulative value. The measurement is the daemon's monotonic scheduler interval from its pause
+  decision to a successful resume decision, not exact OS suspension time for each thread. Failed
+  resume attempts do not complete the interval; retries count it only once when all units resume.
+  It does not measure partial suspensions from unsuccessful pause attempts, other reasons for
+  stalled execution or the time spent recovering a pause from a previous daemon.
+  If the job resumes before the daemon has marked the pause complete, the command exits 1 with
+  no stdout: retry on a later poll. The same unavailable result applies outside an admitted job,
+  when the ticket is no longer tracked (after completion or daemon restart), with an older daemon,
+  or when the existing status request is unavailable. Treat an unavailable read as unknown, not
+  zero. The counter is in memory only, with the lifetime of the daemon's running ticket; the
+  command uses the existing status view and grants no additional access. Keep generous deadlines
+  and a fallback (such as ignoring unusually long poll gaps), especially when either read is
+  unavailable or the counter decreases.
 - **Windows `PATH` order.** The machine `PATH` comes before the user `PATH`. A program installed
   for all users (Node.js and Go, for example) is found before the shortcuts, so it goes through
   the queue only in PowerShell with the profile block, which puts the shortcuts first. Elsewhere,

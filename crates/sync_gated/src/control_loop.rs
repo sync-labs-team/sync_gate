@@ -1142,7 +1142,11 @@ impl<C: Control> Core<C> {
         let mut st = self.lock();
         match (result, st.running.get_mut(&id)) {
             (Ok(()), Some(j)) => {
-                j.paused_since = None;
+                if let Some(since) = j.paused_since.take() {
+                    j.completed_pause = j
+                        .completed_pause
+                        .saturating_add(now.saturating_duration_since(since));
+                }
                 j.retry = false;
                 j.resumed_at = Some(now);
                 st.record(now, msg);

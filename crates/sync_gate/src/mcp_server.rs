@@ -134,6 +134,7 @@ mod tests {
             running: vec![(1, "cargo".into(), 0)],
             queued: Vec::new(),
             paused: Vec::new(),
+            completed_pause_ms: Default::default(),
             decisions: Vec::new(),
             mcp: Vec::new(),
             services: Vec::new(),

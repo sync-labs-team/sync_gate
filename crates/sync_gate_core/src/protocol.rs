@@ -160,6 +160,10 @@ pub struct StatusReport {
     /// (id, command, queue position)
     pub queued: Vec<(TicketId, String, usize)>,
     pub paused: Vec<TicketId>,
+    /// Completed scheduler pause intervals in milliseconds, by visible running ticket.
+    /// Zero is known; a missing ticket (including replies from older daemons) is unknown.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub completed_pause_ms: BTreeMap<TicketId, u64>,
     pub decisions: Vec<String>,
     /// One row per configured MCP server.
     #[serde(default)]
@@ -370,6 +374,7 @@ mod tests {
             running: vec![(1, "cargo build".into(), 1024)],
             queued: vec![(2, "next build".into(), 1)],
             paused: vec![3],
+            completed_pause_ms: BTreeMap::new(),
             decisions: vec!["admitted 1".into()],
             mcp: vec![McpStatus {
                 server: "docs".into(),
@@ -387,6 +392,28 @@ mod tests {
             },
             services: Vec::new(),
         }
+    }
+
+    #[test]
+    fn completed_pause_ms_survives_a_status_roundtrip() {
+        let mut wire = serde_json::to_value(report()).unwrap();
+        wire["completed_pause_ms"] = serde_json::json!({"1": 0, "3": 1234});
+        let back: StatusReport = serde_json::from_value(wire.clone()).unwrap();
+        assert_eq!(serde_json::to_value(back).unwrap(), wire);
+    }
+
+    #[test]
+    fn status_without_completed_pause_ms_keeps_the_value_unknown() {
+        let mut old = serde_json::to_value(report()).unwrap();
+        old.as_object_mut().unwrap().remove("completed_pause_ms");
+        let back: StatusReport = serde_json::from_value(old).unwrap();
+        assert!(
+            serde_json::to_value(back)
+                .unwrap()
+                .get("completed_pause_ms")
+                .is_none(),
+            "old status must not fabricate pause totals"
+        );
     }
 
     #[test]
