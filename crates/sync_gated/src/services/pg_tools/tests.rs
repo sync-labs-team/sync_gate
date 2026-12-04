@@ -575,6 +575,17 @@ fn a_scratch_folder_with_a_pid_file_survives_its_drop() {
     fs::remove_dir_all(&kept_path).unwrap();
 }
 
+/// Two live scratch folders with the same tag (tests running in parallel) never share a path:
+/// the second one must not wipe the first (#41).
+#[test]
+fn scratch_folders_with_the_same_tag_are_distinct() {
+    let a = Scratch::new("same-tag");
+    fs::write(a.join("mine"), "a").unwrap();
+    let b = Scratch::new("same-tag");
+    assert_ne!(a.to_path_buf(), b.to_path_buf());
+    assert!(a.join("mine").exists());
+}
+
 /// A folder too deep to search, or that cannot be read, may hide a live server: keep it.
 #[test]
 fn a_scratch_folder_that_cannot_be_ruled_out_survives_its_drop() {
