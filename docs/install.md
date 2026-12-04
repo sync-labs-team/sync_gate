@@ -215,7 +215,9 @@ The daemon log: on Windows, `daemon.log` in the install folder; on macOS,
 
 The daemon's decisions (the lines `sync_gate status` shows under `decisions:`, with the UTC time
 and the seconds since the daemon started) also go to `decisions.log` in the data folder. The log
-survives a restart; at 1 MiB it becomes `decisions.log.1`, so at most about 2 MiB are kept.
+survives a restart; at 1 MiB it becomes `decisions.log.1`, so normally about 2 MiB at most
+are kept (the current file can grow until rotation succeeds). False alarms (`false alarm`)
+stay in memory and appear only in `sync_gate status`, not in the log.
 Status also shows when the daemon started (`daemon: pid N, started ...`).
 
 ## Shared MCP servers

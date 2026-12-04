@@ -141,7 +141,9 @@ impl<T> State<T> {
             self.decisions.pop_front();
         }
         let line = format!("[{} {secs}s] {}", wall_time(), msg.as_ref());
-        if let Some(log) = &mut self.log {
+        if !msg.as_ref().starts_with("false alarm: ")
+            && let Some(log) = &mut self.log
+        {
             log.append(&line);
         }
         self.decisions.push_back(line);
@@ -344,5 +346,34 @@ impl<T> State<T> {
             return Some(q.ticket.guest.as_ref());
         }
         self.dormant.get(&id).map(|(t, _)| t.guest.as_ref())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn false_alarms_stay_in_memory_only() {
+        let dir = std::env::temp_dir().join(format!(
+            "sync-gated-state-{}-false-alarm",
+            std::process::id()
+        ));
+        std::fs::create_dir(&dir).unwrap();
+        let path = dir.join("decisions.log");
+        let now = Instant::now();
+        let mut state = State::<()>::new(Config::default(), CostModel::default(), now);
+        state.log = Some(DecisionLog::new(path.clone()));
+        state.record(now, "false alarm: stable usage");
+        state.record(now, "paused #1");
+        state.record(now, "resumed #1");
+        assert!(state.decisions[0].ends_with("false alarm: stable usage"));
+        assert!(state.decisions[1].ends_with("paused #1"));
+        assert!(state.decisions[2].ends_with("resumed #1"));
+        let contents = std::fs::read_to_string(path).unwrap();
+        assert!(contents.contains("paused #1"));
+        assert!(contents.contains("resumed #1"));
+        assert!(!contents.contains("false alarm"));
+        std::fs::remove_dir_all(dir).unwrap();
     }
 }

@@ -36,9 +36,11 @@ impl DecisionLog {
             Err(e) if e.kind() == io::ErrorKind::NotFound => 0,
             Err(e) => return Err(e),
         };
-        if len > 0 && len.saturating_add(line.len() as u64 + 1) > self.max {
-            fs::rename(&self.path, self.path.with_file_name("decisions.log.1"))?;
-        }
+        let rotation = if len > 0 && len.saturating_add(line.len() as u64 + 1) > self.max {
+            fs::rename(&self.path, self.path.with_file_name("decisions.log.1"))
+        } else {
+            Ok(())
+        };
         let mut opts = OpenOptions::new();
         opts.create(true).append(true);
         #[cfg(unix)]
@@ -46,7 +48,8 @@ impl DecisionLog {
             use std::os::unix::fs::OpenOptionsExt;
             opts.mode(0o600);
         }
-        writeln!(opts.open(&self.path)?, "{line}")
+        writeln!(opts.open(&self.path)?, "{line}")?;
+        rotation
     }
 }
 
@@ -91,5 +94,24 @@ mod tests {
             0
         );
         std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn decision_log_keeps_lines_when_rotation_fails() {
+        let dir = std::env::temp_dir().join(format!(
+            "sync-gated-log-{}-blocked-rotation",
+            std::process::id()
+        ));
+        fs::create_dir(&dir).unwrap();
+        let path = dir.join("decisions.log");
+        fs::create_dir(dir.join("decisions.log.1")).unwrap();
+        let mut log = DecisionLog::new(path.clone());
+        log.max = 10;
+        log.append("first");
+        log.append("second");
+        log.append("third");
+        assert_eq!(fs::read_to_string(path).unwrap(), "first\nsecond\nthird\n");
+        assert!(log.warned);
+        fs::remove_dir_all(dir).unwrap();
     }
 }
