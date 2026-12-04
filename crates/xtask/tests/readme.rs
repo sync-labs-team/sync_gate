@@ -38,7 +38,7 @@ const BENCH_OPEN: &str = "<!-- bench -->";
 const BENCH_CLOSE: &str = "<!-- /bench -->";
 /// The title and the language line sit in the centered header, within its first lines.
 const HEADER_LINES: usize = 12;
-/// A little above the current READMEs (223 lines; 1105 words of English prose): room for a fix,
+/// A little above the current READMEs (224 lines; 1136 words of English prose): room for a fix,
 /// not for a new section. Raise them on purpose, in the same change that needs it.
 const MAX_LINES: usize = 240;
 const MAX_WORDS: usize = 1145;
