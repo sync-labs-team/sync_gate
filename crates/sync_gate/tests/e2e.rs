@@ -2245,16 +2245,33 @@ fn shims_remove_refuses_a_folder_others_can_write() {
 
 /// The SDDL entries of `p` that let BUILTIN\Users read and execute (and nothing more).
 #[cfg(windows)]
-fn users_read(p: &Path) -> usize {
+fn users_read(p: &Path, fixture: &str) -> usize {
     let out = Command::new("powershell")
         .args(["-NoProfile", "-NonInteractive", "-Command"])
         .arg(format!("(Get-Acl -LiteralPath '{}').Sddl", p.display()))
         .output()
-        .unwrap();
+        .expect("ACL observation: could not start PowerShell");
+    assert!(
+        out.status.success(),
+        "ACL observation failed for {fixture}: PowerShell status={}",
+        out.status
+    );
     let sddl = String::from_utf8_lossy(&out.stdout).to_lowercase();
-    sddl.split('(')
-        .filter(|a| a.starts_with("a;") && a.contains(";0x1200a9;;;bu)"))
-        .count()
+    assert!(
+        sddl.contains("d:"),
+        "ACL observation for {fixture}: missing DACL descriptor"
+    );
+    let allow_users = sddl
+        .split('(')
+        .filter(|a| a.starts_with("a;") && a.contains(";;;bu)"));
+    let total = allow_users.clone().count();
+    let read = allow_users
+        .filter(|a| a.contains(";0x1200a9;;;bu)"))
+        .count();
+    eprintln!(
+        "ACL observation for {fixture}: users_allow_entries={total}, users_read_entries={read}"
+    );
+    read
 }
 
 /// Others who may only read and run what is in the shims folder (a sandbox's group, inherited
@@ -2269,15 +2286,29 @@ fn shims_install_keeps_what_others_may_only_read() {
             .arg(s.env.data_dir())
             .args(["/grant", "*S-1-5-32-545:(OI)(CI)(RX)"])
             .output()
-            .unwrap();
-        assert!(out.status.success(), "icacls: {out:?}");
+            .expect("ACL fixture setup: could not start icacls");
+        assert!(
+            out.status.success(),
+            "ACL fixture setup failed: icacls status={}",
+            out.status
+        );
+        users_read(
+            &s.env.data_dir(),
+            &format!("existing={existing}, data before install"),
+        );
         if existing {
             std::fs::create_dir(s.dir()).unwrap();
+            users_read(&s.dir(), "existing shims directory before install");
         }
         s.ok("install");
         let npm = s.path(&shim_name("npm"));
-        for p in [s.dir(), npm, s.path("sync_gate_shims.json")] {
-            assert_eq!(users_read(&p), 1, "existing={existing}: {}", p.display());
+        for (p, name) in [
+            (s.dir(), "shims directory"),
+            (npm, "npm shim"),
+            (s.path("sync_gate_shims.json"), "manifest"),
+        ] {
+            let fixture = format!("existing={existing}, {name} after install");
+            assert_eq!(users_read(&p, &fixture), 1, "{fixture}");
         }
         assert_eq!(
             sync_gate_core::check_private_dir(&s.dir()).unwrap(),

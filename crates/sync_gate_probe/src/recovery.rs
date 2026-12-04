@@ -1375,7 +1375,11 @@ mod tests {
                 &mut sd,
             )
         };
-        assert_eq!(err, 0, "GetNamedSecurityInfoW {}", p.display());
+        assert_eq!(err, 0, "ACL observation: GetNamedSecurityInfoW failed");
+        assert!(
+            !sd.is_null(),
+            "ACL observation: missing security descriptor"
+        );
         let (mut text, mut len) = (std::ptr::null_mut(), 0u32);
         // SAFETY: `sd` is the valid descriptor read above; `text` is freed below.
         let ok = unsafe {
@@ -1387,7 +1391,14 @@ mod tests {
                 &mut len,
             )
         };
-        assert_ne!(ok, 0);
+        assert_ne!(
+            ok, 0,
+            "ACL observation: ConvertSecurityDescriptorToStringSecurityDescriptorW failed"
+        );
+        assert!(
+            !text.is_null() && len > 0,
+            "ACL observation: empty security descriptor"
+        );
         // SAFETY: `text` holds `len` UTF-16 units.
         let s = String::from_utf16_lossy(unsafe { std::slice::from_raw_parts(text, len as usize) });
         // SAFETY: both were allocated by the calls above and are freed once.
@@ -1395,7 +1406,12 @@ mod tests {
             LocalFree(text.cast());
             LocalFree(sd);
         }
-        s.trim_end_matches('\0').to_owned()
+        let s = s.trim_end_matches('\0');
+        assert!(
+            s.starts_with("O:") && s.contains("D:"),
+            "ACL observation: missing owner or DACL descriptor"
+        );
+        s.to_owned()
     }
 
     /// This user's SID, as `whoami` prints it.
@@ -1404,14 +1420,19 @@ mod tests {
         let out = std::process::Command::new("whoami")
             .args(["/user", "/fo", "csv", "/nh"])
             .output()
-            .unwrap();
+            .expect("Owner observation: could not start whoami");
+        assert!(
+            out.status.success(),
+            "Owner observation failed: whoami status={}",
+            out.status
+        );
         let text = String::from_utf8_lossy(&out.stdout);
-        text.trim()
-            .rsplit(',')
-            .next()
-            .unwrap()
-            .trim_matches('"')
-            .to_owned()
+        let sid = text.trim().rsplit(',').next().unwrap().trim_matches('"');
+        assert!(
+            sid.starts_with("S-"),
+            "Owner observation: whoami did not return a SID"
+        );
+        sid.to_owned()
     }
 
     #[cfg(windows)]
@@ -1420,8 +1441,12 @@ mod tests {
             .arg(p)
             .args(args)
             .output()
-            .unwrap();
-        assert!(out.status.success(), "icacls: {out:?}");
+            .expect("ACL fixture setup: could not start icacls");
+        assert!(
+            out.status.success(),
+            "ACL fixture setup failed: icacls status={}",
+            out.status
+        );
     }
 
     /// The DACL entries of an SDDL string, without the inherited flag.
@@ -1437,6 +1462,25 @@ mod tests {
         v
     }
 
+    /// Report only aggregate fixture observations, never a raw SID, path or descriptor.
+    #[cfg(windows)]
+    fn observed_sddl(p: &Path, fixture: &str, user: &str) -> String {
+        let s = sddl(p);
+        let bu_entries = entries(&s).into_iter().filter(|a| a.ends_with(";;;BU)"));
+        let users_entries = bu_entries.clone().count();
+        let users_read_entries = bu_entries.filter(|a| a == "(A;OICI;0x1200a9;;;BU)").count();
+        // Report the same textual comparison that the existing assertion makes.
+        let owner_text_matches = s.starts_with(&format!("O:{user}"));
+        let protected = s.contains("D:P");
+        let inherited_read = s.contains("ID;0x1200a9;;;BU)");
+        eprintln!(
+            "ACL observation for {fixture}: owner_text_matches_current_sid={owner_text_matches}, \
+             dacl_protected={protected}, inherited_read={inherited_read}, \
+             users_entries={users_entries}, users_read_entries={users_read_entries}"
+        );
+        s
+    }
+
     /// A new folder and the parents it creates are owned by this user and inherit what others
     /// may read from where they are created; write access an inherited entry would give others
     /// is taken out, and their read access stays.
@@ -1446,12 +1490,19 @@ mod tests {
         let u = user_sid();
         let base = rdir("new-acl");
         icacls(&base, &["/grant", "*S-1-5-32-545:(OI)(CI)(RX)"]);
+        observed_sddl(&base, "read-only fixture before creation", &u);
         let d = base.join("a").join("b");
         create_private_dir(&d).unwrap();
-        for p in [base.join("a"), d.clone()] {
-            let s = sddl(&p);
-            assert!(!s.contains("D:P"), "{}: {s}", p.display());
-            assert!(s.contains("ID;0x1200a9;;;BU)"), "{}: {s}", p.display());
+        for (p, fixture) in [
+            (base.join("a"), "read-only fixture parent after creation"),
+            (d.clone(), "read-only fixture child after creation"),
+        ] {
+            let s = observed_sddl(&p, fixture, &u);
+            assert!(!s.contains("D:P"), "{fixture}: unexpected protected DACL");
+            assert!(
+                s.contains("ID;0x1200a9;;;BU)"),
+                "{fixture}: expected inherited read entry"
+            );
         }
         assert_eq!(
             sync_gate_core::check_private_dir(&d).unwrap(),
@@ -1461,16 +1512,26 @@ mod tests {
         let w = rdir("new-acl-io");
         icacls(&w, &["/grant", "*S-1-5-32-545:(OI)(CI)(RX)"]);
         icacls(&w, &["/grant", "*S-1-5-32-545:(OI)(CI)(IO)(M)"]);
+        observed_sddl(&w, "inheritance fixture before creation", &u);
         let d = w.join("a").join("b");
         create_private_dir(&d).unwrap();
-        for p in [w.join("a"), d.clone()] {
-            let s = sddl(&p);
-            assert!(s.starts_with(&format!("O:{u}")), "{}: {s}", p.display());
+        for (p, fixture) in [
+            (w.join("a"), "inheritance fixture parent after creation"),
+            (d.clone(), "inheritance fixture child after creation"),
+        ] {
+            let s = observed_sddl(&p, fixture, &u);
+            assert!(
+                s.starts_with(&format!("O:{u}")),
+                "{fixture}: owner descriptor does not match current SID text"
+            );
             let bu: Vec<String> = entries(&s)
                 .into_iter()
                 .filter(|a| a.ends_with(";;;BU)"))
                 .collect();
-            assert_eq!(bu, ["(A;OICI;0x1200a9;;;BU)"], "{}: {s}", p.display());
+            assert!(
+                bu == ["(A;OICI;0x1200a9;;;BU)"],
+                "{fixture}: unexpected BUILTIN Users entries"
+            );
         }
         std::fs::create_dir(d.join("c")).unwrap();
         assert_eq!(
